@@ -1,0 +1,24 @@
+/* Tema: Neutro — para festas fora da época natalícia. */
+:root {
+  --bg: #1b1d3a;
+  --bg-2: #111228;
+  --surface: #262a52;
+  --surface-2: #343a6b;
+  --line: rgba(255, 255, 255, .15);
+  --ink: #ffffff;
+  --ink-soft: #c4c8f0;
+  --accent: #ff4f8b;
+  --on-accent: #ffffff;
+  --accent-2: #3ee0c8;
+  --on-accent-2: #062b26;
+  --paper: #ffffff;
+  --ribbon: #ff4f8b;
+  --ribbon-edge: #3ee0c8;
+}
+body {
+  background:
+    radial-gradient(ellipse 70% 50% at 0% 0%, #3a2f7a 0%, transparent 60%),
+    radial-gradient(ellipse 60% 50% at 100% 100%, #5a1f4d 0%, transparent 70%),
+    var(--bg);
+  background-attachment: fixed;
+}

@@ -1,0 +1,35 @@
+/* Tema: Natal. Só cores, fundos e ambiente; nada de lógica de jogo. */
+:root {
+  --bg: #0c3527;          /* pinheiro */
+  --bg-2: #071f17;        /* pinheiro à noite */
+  --surface: #134634;
+  --surface-2: #1c5a43;
+  --line: rgba(255, 255, 255, .16);
+  --ink: #ffffff;         /* neve */
+  --ink-soft: #bfe3d4;    /* geada */
+  --accent: #d7263d;      /* arando */
+  --on-accent: #ffffff;
+  --accent-2: #f4c047;    /* dourado */
+  --on-accent-2: #2a1a00;
+  --paper: #fffdf8;
+  --ribbon: #d7263d;
+  --ribbon-edge: #f4c047;
+}
+body {
+  background:
+    radial-gradient(ellipse 80% 60% at 50% -10%, #1d6b4d 0%, transparent 60%),
+    radial-gradient(ellipse 60% 50% at 100% 110%, #3b0d16 0%, transparent 70%),
+    var(--bg);
+  background-attachment: fixed;
+}
+.snow { position: fixed; inset: 0; pointer-events: none; z-index: 0; overflow: hidden; }
+.snow i {
+  position: absolute; top: -10px; width: var(--s); height: var(--s); border-radius: 50%;
+  background: #fff; opacity: var(--o);
+  animation: snowfall var(--d) linear var(--delay) infinite;
+}
+@keyframes snowfall {
+  to { transform: translate3d(var(--drift), 105vh, 0); }
+}
+.garland { position: fixed; left: 0; right: 0; top: 0; height: 22px; pointer-events: none; z-index: 1; }
+@media (prefers-reduced-motion: reduce) { .snow { display: none; } }

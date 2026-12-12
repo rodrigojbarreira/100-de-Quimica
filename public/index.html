@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="pt-PT">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0c3527">
+<title>100% de Química</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icons/icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="100% Química">
+<link rel="stylesheet" href="/css/app.css">
+<link rel="stylesheet" href="/css/home.css">
+</head>
+<body>
+<main class="home">
+  <h1 class="display logo-big"><span class="l100">100%</span><span class="lde"> de </span><span class="lq">Química</span></h1>
+  <p class="home-tag">O jogo de festa para duplas. Perguntas, mímica, desenhos e muita cumplicidade, com a TV como palco e os telemóveis como comando.</p>
+
+  <div class="home-choices">
+    <a class="choice primary" href="/jogar">
+      <span class="choice-ico" aria-hidden="true">📱</span>
+      <span class="choice-title">Entrar com a minha equipa</span>
+      <span class="choice-sub">Para as duplas. Precisam do código que aparece na TV.</span>
+    </a>
+    <a class="choice" href="/tv">
+      <span class="choice-ico" aria-hidden="true">📺</span>
+      <span class="choice-title">Criar jogo na TV</span>
+      <span class="choice-sub">Para o anfitrião. Abre isto no computador ou na TV.</span>
+    </a>
+    <a class="choice" href="/jogar?semtv=1">
+      <span class="choice-ico" aria-hidden="true">🤳</span>
+      <span class="choice-title">Jogar só com telemóveis</span>
+      <span class="choice-sub">Sem TV nem computador. Crias a sala no teu telemóvel e jogas também.</span>
+    </a>
+  </div>
+
+  <form class="home-screen" id="screen-form">
+    <label for="screen-code">Já há uma sala e queres mostrá-la noutro ecrã?</label>
+    <div class="row">
+      <input class="input code" id="screen-code" maxlength="4" placeholder="ABCD" autocomplete="off" autocapitalize="characters">
+      <button class="btn gold">Mostrar sala</button>
+    </div>
+  </form>
+
+  <p class="home-note">Sem TV? Escolham <b>Jogar só com telemóveis</b>: cada telemóvel tem um botão <b>📺 Ecrã</b> para ver o que a TV mostraria.</p>
+
+  <ol class="how">
+    <li><b>O anfitrião cria a sala</b> no computador ligado à TV.</li>
+    <li><b>Cada dupla lê o QR Code</b> com um telemóvel e dá nome à equipa.</li>
+    <li><b>Joguem!</b> A TV mostra as perguntas, os desenhos e a classificação.</li>
+  </ol>
+</main>
+<script src="/js/core.js"></script>
+<script>
+  Q.setTheme('natal');
+  document.getElementById('screen-form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var c = document.getElementById('screen-code').value.trim().toUpperCase();
+    if (/^[A-Z]{4}$/.test(c)) location.href = '/tv/' + c;
+  });
+</script>
+</body>
+</html>

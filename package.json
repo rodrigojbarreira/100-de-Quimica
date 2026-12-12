@@ -1,0 +1,13 @@
+{
+  "name": "100-de-quimica",
+  "version": "1.0.0",
+  "description": "100% de Química — jogo de festa para duplas, com TV e telemóveis em tempo real.",
+  "main": "server/index.js",
+  "private": true,
+  "scripts": {
+    "start": "node server/index.js",
+    "test": "node test/simulate.js"
+  },
+  "engines": { "node": ">=18" },
+  "license": "UNLICENSED"
+}

@@ -1,0 +1,13 @@
+# Configuração para o Render (https://render.com): "New" → "Blueprint" e escolher este repositório.
+# Uma só instância: as salas vivem na memória do servidor.
+services:
+  - type: web
+    name: 100-de-quimica
+    runtime: node
+    plan: free
+    buildCommand: echo "Sem dependências para instalar"
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"

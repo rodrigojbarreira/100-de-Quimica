@@ -8,52 +8,10 @@ const MAX_TEAMS = 10;
 const INTRO_SECONDS = 15;
 const STANDINGS_SECONDS = 30;
 
-/** Pontuação por omissão (o anfitrião pode alterar). */
-const DEFAULT_POINTS = {
-  quizCorrect: 10,
-  quizHardBonus: 5,
-  speedBonus: 5,
-  dupla: 15,
-  sintonia: 15,
-  sintoniaPartial: 8,
-  mimica: 10,
-  pictionary: 15,
-  pictionarySpeed: 5,
-  garticStep: 5,
-  garticVote: 10,
-  tabu: 10,
-  tabuPenalty: 5,
-  categoria: 5,
-  categoriaUnique: 5,
-  cegas: 15,
-  cegasSpeed: 5,
-  batalhaVote: 10,
-  batalhaWin: 10,
-  mestre: 30,
-};
-
-const POINT_LABELS = {
-  quizCorrect: 'Resposta certa (conhecimento geral)',
-  quizHardBonus: 'Extra por pergunta difícil',
-  speedBonus: 'Bónus de rapidez (máximo)',
-  dupla: 'Acerto em "Quanto conheces a tua dupla"',
-  sintonia: 'Respostas iguais em "Em sintonia"',
-  sintoniaPartial: 'Respostas parecidas em "Em sintonia"',
-  mimica: 'Palavra adivinhada na mímica',
-  pictionary: 'Desenho adivinhado (Pictionary)',
-  pictionarySpeed: 'Bónus de rapidez no Pictionary (máximo)',
-  garticStep: 'Etapa concluída no Telefone estragado',
-  garticVote: 'Voto recebido no Telefone estragado',
-  tabu: 'Palavra adivinhada em "Palavra proibida"',
-  tabuPenalty: 'Penalização por dizer uma palavra proibida',
-  categoria: 'Resposta certa no Desafio de categorias',
-  categoriaUnique: 'Bónus por resposta que mais ninguém deu',
-  cegas: 'Desenho adivinhado no Desenho às cegas',
-  cegasSpeed: 'Bónus de rapidez no Desenho às cegas (máximo)',
-  batalhaVote: 'Voto recebido na Batalha de desenhos',
-  batalhaWin: 'Bónus para o desenho mais votado da Batalha',
-  mestre: 'Mestre e construtor: figura perfeita (proporcional à semelhança)',
-};
+/** Cada jogo vale no máximo isto, dividido em partes iguais pelas perguntas, turnos ou rondas. */
+const DEFAULT_GAME_POINTS = 100;
+/** Os jogos que dependem do entendimento da dupla (chemistry) valem mais do que os outros. */
+const CHEMISTRY_WEIGHT = 1.5;
 
 /** Modos de jogo pré-definidos. */
 const MODES = {
@@ -62,28 +20,30 @@ const MODES = {
     hint: 'cerca de 15 minutos',
     plan: [
       { id: 'quiz', opts: { count: 5, time: 20 } },
-      { id: 'dupla', opts: { count: 3 } },
+      { id: 'dupla', opts: { count: 4 } },
       { id: 'mimica', opts: { turns: 2, time: 45 } },
       { id: 'pictionary', opts: { rounds: 2, time: 60 } },
     ],
   },
   completo: {
     label: 'Jogo completo',
-    hint: 'cerca de 45 a 60 minutos',
+    hint: 'cerca de 40 a 55 minutos',
     plan: [
-      { id: 'quiz', opts: { count: 8, time: 20 } },
+      { id: 'quiz', opts: { count: 10, time: 20 } },
       { id: 'dupla', opts: { count: 5 } },
       { id: 'mimica', opts: { turns: 2, time: 60 } },
       { id: 'sintonia', opts: { count: 4 } },
       { id: 'categorias', opts: { rounds: 2, count: 5, time: 90 } },
       { id: 'pictionary', opts: { rounds: 2, time: 70 } },
       { id: 'tabu', opts: { turns: 2, time: 60 } },
+      { id: 'nostalgia', opts: { count: 3 } },
       { id: 'mestre', opts: { rounds: 2, time: 90 } },
-      { id: 'quiz', opts: { count: 6, time: 20 } },
       { id: 'gartic', opts: { drawTime: 60, writeTime: 35 } },
     ],
   },
 };
+
+const MAX_PHOTO_BYTES = 300 * 1024;
 
 class Room {
   constructor(code, onEmpty) {
@@ -98,7 +58,7 @@ class Room {
       noTv: false, // modo só com telemóveis: cada telemóvel mostra o ecrã principal
       theme: 'natal',
       custom: MODES.rapido.plan.map((p) => ({ id: p.id, opts: { ...p.opts } })),
-      points: { ...DEFAULT_POINTS },
+      gamePoints: DEFAULT_GAME_POINTS,
     };
     this.teams = [];
     this.phase = 'lobby'; // lobby | game | standings | final
@@ -111,7 +71,9 @@ class Room {
     this.timer = null; // { deadline, cb, handle }
     this.paused = false;
     this.pausedRemaining = 0;
-    this.used = {};
+    this.used = {}; // banco -> Map(id -> ordem em que saiu)
+    this._useSeq = 0;
+    this.chem = {}; // percentagem de química: pontos ganhos e possíveis por equipa
     this.drawings = new Map();
     this.notice = null;
     this.tiebreakDone = false;
@@ -164,10 +126,38 @@ class Room {
   }
 
   publicTeam(t) {
-    return { id: t.id, name: t.name, players: t.players, color: t.color, score: t.score, connected: t.conns > 0, rank: t._rank || 1 };
+    return {
+      id: t.id,
+      name: t.name,
+      players: t.players,
+      color: t.color,
+      score: t.score,
+      connected: t.conns > 0,
+      rank: t._rank || 1,
+      // o "v" muda com cada foto nova, para os ecrãs não mostrarem a antiga
+      photo: t.photo ? `/api/rooms/${this.code}/photo/${t.id}?v=${t.photo.v}` : null,
+    };
+  }
+
+  /** Guarda a foto da equipa (JPEG em data URL, já reduzida pelo telemóvel) ou remove-a (null). Só em memória. */
+  setPhoto(team, dataUrl) {
+    if (dataUrl == null) team.photo = null;
+    else {
+      const m = /^data:image\/jpeg;base64,([A-Za-z0-9+/]+=*)$/.exec(String(dataUrl));
+      const data = m ? Buffer.from(m[1], 'base64') : null;
+      if (!data || data.length < 4 || data[0] !== 0xff || data[1] !== 0xd8 || data[2] !== 0xff) throw new Error('Essa foto não é válida.');
+      if (data.length > MAX_PHOTO_BYTES) throw new Error('A foto é demasiado grande.');
+      team.photo = { v: util.shortId(), data };
+    }
+    this.broadcast();
   }
 
   // ---------- Pontuação ----------
+
+  /** Pontos máximos de um jogo. */
+  maxPoints(def) {
+    return Math.round(this.settings.gamePoints * (def.chemistry ? CHEMISTRY_WEIGHT : 1));
+  }
 
   award(teamId, pts, reason) {
     const t = this.teamById(teamId);
@@ -187,18 +177,52 @@ class Room {
 
   // ---------- Conteúdos ----------
 
-  pick(bank, n, filter) {
-    let list = content[bank] || [];
-    if (filter) list = list.filter(filter);
-    const used = (this.used[bank] = this.used[bank] || new Set());
-    let avail = list.filter((x) => !used.has(x.id));
-    if (avail.length < n) {
-      for (const x of list) used.delete(x.id);
-      avail = list.slice();
+  pick(bank, n, filter, spread) {
+    const list = content[bank] || [];
+    return this.pickFrom(bank, filter ? list.filter(filter) : list, n, spread);
+  }
+
+  /**
+   * Sorteia n entradas de uma lista. Primeiro saem as que este grupo nunca viu; quando faltam,
+   * voltam as que saíram há mais tempo. "spread" (ex.: 'cat') evita repetir muito o mesmo valor.
+   */
+  pickFrom(bank, list, n, spread) {
+    const used = (this.used[bank] = this.used[bank] || new Map());
+    let pool = util.shuffle(list.filter((x) => !used.has(x.id)));
+    if (pool.length < n) {
+      const missing = n - pool.length;
+      const oldest = list.filter((x) => used.has(x.id)).sort((a, b) => used.get(a.id) - used.get(b.id));
+      pool = pool.concat(util.shuffle(oldest.slice(0, missing * 2)).slice(0, missing));
     }
-    const chosen = util.shuffle(avail).slice(0, n);
-    for (const x of chosen) used.add(x.id);
+    let chosen = [];
+    if (spread) {
+      const count = {};
+      while (chosen.length < n && pool.length) {
+        let best = 0;
+        for (let i = 1; i < pool.length; i++) if ((count[pool[i][spread]] || 0) < (count[pool[best][spread]] || 0)) best = i;
+        const [x] = pool.splice(best, 1);
+        count[x[spread]] = (count[x[spread]] || 0) + 1;
+        chosen.push(x);
+      }
+    } else chosen = pool.slice(0, n);
+    for (const x of chosen) used.set(x.id, ++this._useSeq);
     return chosen;
+  }
+
+  /** O que já saiu, do mais antigo para o mais recente (o browser do anfitrião guarda-o entre noites). */
+  exportSeen() {
+    const out = {};
+    for (const [bank, used] of Object.entries(this.used)) out[bank] = [...used].sort((a, b) => a[1] - b[1]).map((x) => x[0]);
+    return out;
+  }
+
+  importSeen(seen) {
+    if (!seen || typeof seen !== 'object') return;
+    for (const bank of [...Object.keys(content), 'nostalgia']) {
+      if (!Array.isArray(seen[bank])) continue;
+      const used = (this.used[bank] = new Map());
+      for (const id of seen[bank].slice(-2000)) if (typeof id === 'string' && id.length <= 60) used.set(id, ++this._useSeq);
+    }
   }
 
   // ---------- Temporizador (com pausa) ----------
@@ -335,6 +359,7 @@ class Room {
     for (const t of this.teams) t.score = 0;
     this.log = [];
     this.snapshots = [];
+    this.chem = {};
     this.drawings.clear();
     this.tiebreakDone = false;
     this.paused = false;
@@ -364,10 +389,15 @@ class Room {
       this._skipped.push(`"${def.name}" precisa de um ecrã partilhado e foi saltado.`);
       return this.nextGame();
     }
+    const missing = def.unavailable && def.unavailable();
+    if (missing) {
+      this._skipped.push(`"${def.name}" foi saltado: ${missing}`);
+      return this.nextGame();
+    }
     this.notice = this._skipped.length ? this._skipped.join(' ') : null;
     this._skipped = [];
     const uid = ++this._gameUid;
-    this.game = { uid, def, item, intro: true, state: null, gained: {}, teamIds, tiebreak: !!extra.tiebreak };
+    this.game = { uid, def, item, intro: true, state: null, gained: {}, earned: {}, max: 0, teamIds, tiebreak: !!extra.tiebreak };
     this.game.ctx = this.makeCtx(this.game);
     this.phase = 'game';
     this.setTimer(INTRO_SECONDS * 1000, () => this.beginGame(uid));
@@ -399,9 +429,21 @@ class Room {
       get teams() {
         return game.teamIds.map((id) => room.teamById(id)).filter(Boolean);
       },
+      get noTv() {
+        return !!room.settings.noTv;
+      },
       team: (id) => (game.teamIds.includes(id) ? room.teamById(id) : null),
-      points: (k) => (room.settings.points[k] != null ? room.settings.points[k] : DEFAULT_POINTS[k] || 0),
-      award: (teamId, pts, reason) => alive() && room.award(teamId, pts, reason || game.def.name),
+      /** Pontos máximos de cada uma das n partes iguais do jogo (perguntas, turnos, palavras…). */
+      share: (n = 1) => {
+        const each = Math.max(1, Math.round(room.maxPoints(game.def) / n));
+        game.max = each * n;
+        return each;
+      },
+      award: (teamId, pts, reason) => {
+        if (!alive()) return;
+        game.earned[teamId] = (game.earned[teamId] || 0) + pts;
+        room.award(teamId, pts, reason || game.def.name);
+      },
       setTimer: (sec, cb) => alive() && room.setTimer(sec * 1000, () => alive() && cb()),
       clearTimer: () => alive() && room.clearTimer(),
       deadline: () => room.deadline(),
@@ -411,7 +453,8 @@ class Room {
       },
       update: () => room.broadcast(),
       finish: () => alive() && room.finishGame(),
-      pick: (bank, n, filter) => room.pick(bank, n, filter),
+      pick: (bank, n, filter, spread) => room.pick(bank, n, filter, spread),
+      pickFrom: (bank, list, n) => room.pickFrom(bank, list, n),
       drawing: (did) => room.getDrawing(did),
       lockDrawing: (did) => {
         room.getDrawing(did).locked = true;
@@ -420,10 +463,33 @@ class Room {
     };
   }
 
-  finishGame() {
+  /** Soma o jogo à percentagem de química (jogos saltados a meio não contam). */
+  addChemistry(g) {
+    if (g.tiebreak || !g.max) return;
+    for (const id of g.teamIds) {
+      const c = (this.chem[id] = this.chem[id] || { got: 0, max: 0, allGot: 0, allMax: 0 });
+      const got = util.clamp(g.earned[id] || 0, 0, g.max);
+      c.allGot += got;
+      c.allMax += g.max;
+      if (g.def.chemistry) {
+        c.got += got;
+        c.max += g.max;
+      }
+    }
+  }
+
+  /** 0 a 100, ou null se ainda não acabou nenhum jogo. Conta os jogos de cumplicidade; sem nenhum, conta todos. */
+  chemistryOf(teamId) {
+    const c = this.chem[teamId];
+    if (!c || !c.allMax) return null;
+    return Math.round(c.max ? (100 * c.got) / c.max : (100 * c.allGot) / c.allMax);
+  }
+
+  finishGame(skipped) {
     const g = this.game;
     if (!g) return;
     this.clearTimer();
+    if (!skipped) this.addChemistry(g);
     for (const [did, d] of this.drawings) if (did.startsWith(g.def.id)) d.locked = true;
     const prevRanks = {};
     for (const t of this.ranked()) prevRanks[t.id] = t._rank;
@@ -483,6 +549,7 @@ class Room {
     for (const t of this.teams) t.score = 0;
     this.log = [];
     this.snapshots = [];
+    this.chem = {};
     this.drawings.clear();
     this.lastStandings = null;
     this.broadcast();
@@ -519,11 +586,7 @@ class Room {
               });
           }
         }
-        if (p.points && typeof p.points === 'object') {
-          for (const k of Object.keys(DEFAULT_POINTS)) {
-            if (p.points[k] != null) s.points[k] = util.clamp(Math.round(p.points[k]), 0, 500);
-          }
-        }
+        if (p.gamePoints != null && this.phase === 'lobby') s.gamePoints = util.clamp(Math.round(p.gamePoints), 20, 1000);
         break;
       }
       case 'start':
@@ -553,7 +616,7 @@ class Room {
       case 'skip':
         if (this.phase === 'game' && this.game) {
           if (this.game.tiebreak) this.showFinal();
-          else this.finishGame();
+          else this.finishGame(true);
         }
         break;
       case 'adjust': {
@@ -637,6 +700,7 @@ class Room {
       rules: g.def.rules || [],
       intro: g.intro,
       tiebreak: g.tiebreak,
+      points: g.tiebreak ? null : this.maxPoints(g.def),
       deadline: this.deadline(),
       gained: g.gained,
     };
@@ -662,7 +726,7 @@ class Room {
       return { label: s.label, pts };
     });
     return {
-      list: ranked.map((t) => this.publicTeam(t)),
+      list: ranked.map((t) => ({ ...this.publicTeam(t), chemistry: this.chemistryOf(t.id) })),
       snapshots: this.snapshots,
       perGame,
     };
@@ -677,10 +741,8 @@ class Room {
       v.settings = this.settings;
       v.modes = Object.fromEntries(Object.entries(MODES).map(([k, m]) => [k, { label: m.label, hint: m.hint, plan: m.plan }]));
       v.catalog = games.catalog();
-      v.pointLabels = POINT_LABELS;
     } else {
-      v.settings = { theme: this.settings.theme, points: this.settings.points, mode: this.settings.mode };
-      v.pointLabels = POINT_LABELS;
+      v.settings = { theme: this.settings.theme, mode: this.settings.mode };
     }
     if (this.phase === 'game' && this.game) {
       const g = this.game;
@@ -690,6 +752,7 @@ class Room {
     }
     if (this.phase === 'standings') v.standings = this.standingsView();
     if (this.phase === 'final') v.final = this.finalView();
+    if (this.phase === 'standings' || this.phase === 'final') v.seen = this.exportSeen();
     return v;
   }
 
@@ -709,7 +772,7 @@ class Room {
       v.standings = { gameName: s.gameName, icon: s.icon, isLast: s.isLast, deadline: s.deadline, me: s.list.find((x) => x.id === team.id), total: s.list.length };
     }
     if (this.phase === 'final') {
-      const list = this.ranked().map((t) => this.publicTeam(t));
+      const list = this.ranked().map((t) => ({ ...this.publicTeam(t), chemistry: this.chemistryOf(t.id) }));
       v.final = { me: list.find((x) => x.id === team.id), winner: list[0], total: list.length };
     }
     return v;
@@ -779,4 +842,4 @@ class Room {
   }
 }
 
-module.exports = { Room, DEFAULT_POINTS, MODES };
+module.exports = { Room, MODES, CHEMISTRY_WEIGHT };

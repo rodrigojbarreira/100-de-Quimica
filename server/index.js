@@ -225,6 +225,7 @@ async function api(req, res, url) {
     const room = createRoom();
     room.joinBase = joinBaseFor(req);
     if (body.noTv === true) room.settings.noTv = true;
+    room.importSeen(body.seen);
     return send(res, 200, { code: room.code, hostToken: room.hostToken });
   }
 
@@ -244,6 +245,25 @@ async function api(req, res, url) {
     const did = decodeURIComponent(parts.slice(4).join('/'));
     const d = room.drawings.get(did);
     return send(res, 200, d ? { seq: d.seq, strokes: d.strokes } : { seq: 0, strokes: [] });
+  }
+
+  if (action === 'photo' && req.method === 'GET') {
+    const t = room.teamById(parts[4]);
+    if (!t || !t.photo) return send(res, 404, { error: 'Esta equipa não tem foto.' });
+    res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff' });
+    return res.end(t.photo.data);
+  }
+
+  if (action === 'photo' && req.method === 'POST') {
+    const body = await readBody(req);
+    const t = room.teamByToken(body.token);
+    if (!t) return send(res, 403, { error: 'Sem autorização.' });
+    try {
+      room.setPhoto(t, body.photo);
+    } catch (e) {
+      return send(res, 400, { error: e.message });
+    }
+    return send(res, 200, { ok: true });
   }
 
   if (action === 'join' && req.method === 'POST') {

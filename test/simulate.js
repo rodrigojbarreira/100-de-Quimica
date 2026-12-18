@@ -56,7 +56,7 @@ function stream(code, token, onEvent) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function main() {
-  const srv = spawn(process.execPath, [path.join(__dirname, '..', 'server', 'index.js')], { env: { ...process.env, PORT: String(PORT) } });
+  const srv = spawn(process.execPath, [path.join(__dirname, '..', 'server', 'index.js')], { env: { ...process.env, PORT: String(PORT), NOSTALGIA_FILE: path.join(__dirname, 'nostalgia-exemplo.js') } });
   let errors = '';
   srv.stderr.on('data', (d) => (errors += d));
   await sleep(600);
@@ -69,6 +69,7 @@ async function main() {
   let draws = 0;
   let catResults = null;
   let mestreTeams = null;
+  const nostalgiaOk = {};
   stream(code, hostToken, (ev, d) => {
     if (ev === 'state') {
       screen = d.view;
@@ -100,6 +101,20 @@ async function main() {
   const again = await request('POST', `/api/rooms/${code}/join`, { token: teams[0].token });
   if (again.teamId !== teams[0].teamId) throw new Error('Reentrada falhou');
 
+  // foto da equipa: guardar, mostrar, recusar o que não é JPEG e quem não é da equipa
+  const jpeg = 'data:image/jpeg;base64,' + Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]).toString('base64');
+  const photo = (token, data) => request('POST', `/api/rooms/${code}/photo`, { token, photo: data });
+  if (!(await photo(teams[0].token, jpeg)).ok) throw new Error('A foto não foi aceite');
+  if (!(await photo(teams[0].token, 'data:image/svg+xml;base64,PHN2Zz4=')).error) throw new Error('Aceitou uma foto que não é JPEG');
+  if (!(await photo('errado', jpeg)).error) throw new Error('Aceitou uma foto sem autorização');
+  await sleep(200);
+  const photoUrl = screen.teams.find((t) => t.id === teams[0].teamId).photo;
+  const img = await fetch(BASE + photoUrl);
+  if (img.headers.get('content-type') !== 'image/jpeg' || (await img.arrayBuffer()).byteLength !== 7) throw new Error('A foto não é devolvida como foi enviada');
+  await photo(teams[0].token, null);
+  await sleep(200);
+  if (screen.teams.some((t) => t.photo)) throw new Error('A foto não foi removida');
+
   async function act(t, type, payload) {
     await request('POST', `/api/rooms/${code}/action`, { token: t.token, type, payload, aid: Math.random().toString(36) });
   }
@@ -119,8 +134,8 @@ async function main() {
         if (g.stage === 'question' && !g.mine && once('a')) await act(t, 'answer', { i: g.i, value: g.q.type === 'txt' ? 'Vasco da Gama' : 0 });
         break;
       case 'dupla':
-        if (g.step === 'subject' && once('s')) await act(t, 'subject', { i: g.i, value: 1 });
-        if (g.step === 'guess' && once('g')) await act(t, 'guess', { i: g.i, value: t.name === 'Duendes' ? 2 : 1 });
+        if (g.step === 'first' && once('s')) await act(t, 'pick', { i: g.i, who: g.first, value: 1 });
+        if (g.step === 'second' && once('g')) await act(t, 'pick', { i: g.i, who: g.second, value: t.name === 'Duendes' ? 0 : 1 });
         break;
       case 'sintonia':
         if (g.step === 'p0' && once('0')) await act(t, 'say', { i: g.i, who: 0, text: 'Bacalhau com natas' });
@@ -138,16 +153,18 @@ async function main() {
           const L = g.letter.toLowerCase();
           // Renas e Duendes repetem a 1.ª resposta (sem bónus); as Estrelas erram a letra na 1.ª
           const answers = g.cats.map((_, i) => (i === 0 ? (t.name === 'Estrelas' ? 'zzz' : L + 'amora') : L + 'ola' + t.name.slice(0, 3) + i));
+          if (t.name === 'Estrelas') answers[1] = L + 'xpto';
           await act(t, 'draft', { round: g.round, answers: answers.map((a) => a.slice(0, 2)) });
           await act(t, t.name === 'Renas Loucas' ? 'stop' : 'done', { round: g.round, answers });
         }
+        // as outras equipas aceitam tudo menos o "xpto"
+        if (g.stage === 'judge') for (const it of g.jury) if (it.vote == null && once('j' + it.key)) await act(t, 'judge', { round: g.round, key: it.key, yes: !it.text.includes('xpto') });
         break;
-      case 'batalha':
-        if (g.stage === 'draw' && !g.submitted && once('d')) {
-          await act(t, 'draw', { did: g.did, op: 'seg', sid: 'b1', c: '#1e6fd9', w: 0.02, pts: [0.2, 0.5, 0.8, 0.5] });
-          await act(t, 'submit', { round: g.round });
-        }
-        if (g.stage === 'vote' && !g.voted && g.options.length && once('v')) await act(t, 'vote', { round: g.round, teamId: g.options[0].teamId });
+      case 'nostalgia':
+        if (g.stage === 'answer' && g.mine == null && once('n' + g.i)) await act(t, 'answer', { i: g.i, text: t === teams[0] ? 'a frase certa' : 'outra coisa' });
+        // só a resposta da 1.ª equipa é aceite pelas outras
+        if (g.stage === 'reveal') for (const it of g.jury) if (it.vote == null && once('j' + it.key)) await act(t, 'judge', { i: g.i, key: it.key, yes: it.text === 'a frase certa' });
+        if (g.stage === 'verdict') nostalgiaOk[t.name] = g.ok;
         break;
       case 'mestre':
         if (g.stage === 'build' && !g.submitted && once('d')) {
@@ -156,7 +173,6 @@ async function main() {
         }
         break;
       case 'pictionary':
-      case 'cegas':
         if (g.stage === 'draw' && once('d')) {
           await act(t, 'draw', { did: g.did, op: 'seg', sid: 's1', c: '#c0392b', w: 0.01, pts: [0.1, 0.1, 0.5, 0.5, 0.9, 0.2] });
           await act(t, 'guess', { round: g.round, text: 'qualquer coisa' });
@@ -192,9 +208,9 @@ async function main() {
       { id: 'pictionary', opts: { rounds: 2, time: 30 } },
       { id: 'tabu', opts: { turns: 2, time: 30 } },
       { id: 'categorias', opts: { rounds: 1, count: 4, time: 30 } },
-      { id: 'cegas', opts: { rounds: 2, time: 30 } },
-      { id: 'batalha', opts: { rounds: 1, time: 30 } },
+      { id: 'pictionary', opts: { rounds: 2, time: 30, blind: 1 } },
       { id: 'mestre', opts: { rounds: 1, time: 40 } },
+      { id: 'nostalgia', opts: { count: 3, time: 10 } },
       { id: 'gartic', opts: { steps: 6, drawTime: 30, writeTime: 15 } },
     ],
   });
@@ -234,14 +250,14 @@ async function main() {
   console.log('Classificação:', fin && fin.list.map((t) => `${t.name} ${t.score}`).join(' · '));
   console.log('Pontos por jogo:', fin && JSON.stringify(fin.perGame.map((g) => g.label)));
 
-  const must = ['quiz', 'dupla', 'sintonia', 'mimica', 'pictionary', 'tabu', 'categorias', 'cegas', 'batalha', 'mestre', 'gartic', 'desempate'];
+  const must = ['quiz', 'dupla', 'sintonia', 'mimica', 'pictionary', 'tabu', 'categorias', 'mestre', 'nostalgia', 'gartic', 'desempate'];
   const missing = must.filter((m) => !seenGames.has(m));
   const problems = [];
   if (screen.phase !== 'final') problems.push('não chegou à final');
   if (missing.length) problems.push('faltaram jogos: ' + missing.join(', '));
   if (!draws) problems.push('a TV não recebeu desenhos');
   if (fin && fin.list[0].score === fin.list[1].score) problems.push('o desempate não desfez o empate');
-  const stages = ['gartic:reveal', 'gartic:vote', 'gartic:results', 'quiz:reveal', 'pictionary:results', 'cegas:results', 'tabu:results', 'categorias:reveal', 'batalha:vote', 'batalha:results', 'mestre:results'];
+  const stages = ['gartic:reveal', 'gartic:vote', 'gartic:results', 'quiz:reveal', 'pictionary:results', 'tabu:results', 'categorias:reveal', 'mestre:results', 'categorias:judge', 'nostalgia:verdict'];
   for (const st of stages) if (!seenStages.has(st)) problems.push('faltou a etapa ' + st);
 
   // Desafio de categorias: letra errada não conta, resposta repetida não tem bónus, resposta única tem
@@ -251,8 +267,12 @@ async function main() {
     const estrelas = byName['Estrelas'].marks;
     if (!renas[0].ok || renas[0].unique) problems.push('categorias: resposta repetida devia contar sem bónus');
     if (!renas[1].ok || !renas[1].unique) problems.push('categorias: resposta única devia ter bónus');
+    if (estrelas[1].ok) problems.push('categorias: palavra recusada pelas outras equipas não devia contar');
     if (estrelas[0].ok) problems.push('categorias: resposta com a letra errada não devia contar');
   }
+  if (!nostalgiaOk['Renas Loucas'] || nostalgiaOk['Duendes'] !== false) problems.push('nostalgia: os votos das equipas não decidiram bem: ' + JSON.stringify(nostalgiaOk));
+  if (fin && fin.list.some((t) => !(t.chemistry >= 0 && t.chemistry <= 100))) problems.push('faltou a percentagem de química');
+  console.log('Química:', fin && fin.list.map((t) => `${t.name} ${t.chemistry}%`).join(' · '));
   // Mestre e construtor: a semelhança de uma figura consigo própria é 100%
   const mestre = require('../server/games/mestre.js');
   const fig = mestre._makeFigure(3);

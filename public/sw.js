@@ -1,9 +1,9 @@
 /* Service worker mínimo: permite instalar a app e abre o ecrã rapidamente.
    As partes em tempo real (/api) vão sempre à rede. */
-const CACHE = 'q100-v3';
+const CACHE = 'q100-v8';
 const SHELL = ['/jogar', '/play.html', '/css/app.css', '/css/phone.css', '/css/games.css', '/js/core.js', '/js/sound.js', '/js/draw.js', '/js/phone.js',
   '/js/games/quiz.js', '/js/games/dupla.js', '/js/games/mimica.js', '/js/games/pictionary.js', '/js/games/gartic.js',
-  '/js/games/tabu.js', '/js/games/categorias.js', '/js/games/batalha.js', '/js/games/mestre.js',
+  '/js/games/tabu.js', '/js/games/categorias.js', '/js/games/mestre.js', '/js/games/nostalgia.js',
   '/themes/natal/theme.css', '/themes/natal/theme.js', '/fonts/Anton.woff', '/fonts/DMSans.woff', '/icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {

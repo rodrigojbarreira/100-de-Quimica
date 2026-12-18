@@ -6,6 +6,7 @@
  * {
  *   id, name, icon, category, description, rules: [..], minTeams,
  *   hidden?: true                       // não aparece na lista do anfitrião
+ *   chemistry?: true                    // conta para a percentagem de química e vale 1,5 vezes mais
  *   needsTv?: true                      // precisa de um ecrã partilhado (saltado no modo sem TV)
  *   options: [{ key, label, min, max, step, default }],
  *   start(ctx, opts) -> state           // arranca o jogo e devolve o estado
@@ -49,6 +50,7 @@ function catalog() {
       description: d.description,
       minTeams: d.minTeams || 1,
       needsTv: !!d.needsTv,
+      chemistry: !!d.chemistry,
       options: d.options || [],
     }));
 }

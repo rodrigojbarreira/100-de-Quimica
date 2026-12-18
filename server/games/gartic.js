@@ -1,7 +1,7 @@
 'use strict';
 const { cleanText } = require('../util');
 
-const REVEAL_STEP_SECONDS = 4.5;
+const revealSeconds = (s) => (s.chains.length > 5 ? 3 : 4.5); // com muitas equipas, a revelação anda mais depressa
 const VOTE_SECONDS = 35;
 const RESULTS_SECONDS = 14;
 const EMPTY_TEXT = '(ficou em branco)';
@@ -30,19 +30,19 @@ function commit(s, ctx) {
     if (type === 'draw') {
       const d = did(c, s.k);
       ctx.lockDrawing(d);
-      chain.items.push({ type: 'draw', teamId, did: d });
-      if (s.submitted[teamId] || ctx.drawingSize(d) > 0) ctx.award(teamId, ctx.points('garticStep'), 'Telefone estragado');
+      chain.items.push({ type: 'draw', teamId, did: d, empty: !ctx.drawingSize(d) });
+      if (ctx.drawingSize(d) > 0) ctx.award(teamId, s.stepPts, 'Telefone estragado');
     } else {
       const text = s.submitted[teamId] || cleanText(s.drafts[teamId], 60) || EMPTY_TEXT;
       chain.items.push({ type: 'text', teamId, text });
-      if (text !== EMPTY_TEXT) ctx.award(teamId, ctx.points('garticStep'), 'Telefone estragado');
+      if (text !== EMPTY_TEXT) ctx.award(teamId, s.stepPts, 'Telefone estragado');
     }
   });
   s.k++;
   if (s.k >= s.S) {
     s.stage = 'reveal';
     s.reveal = { c: 0, k: 0 };
-    ctx.setTimer(REVEAL_STEP_SECONDS, () => revealNext(s, ctx));
+    ctx.setTimer(revealSeconds(s), () => revealNext(s, ctx));
   } else startStep(s, ctx);
   ctx.update();
 }
@@ -54,15 +54,16 @@ function revealNext(s, ctx) {
   else if (s.reveal.c < s.chains.length - 1) s.reveal = { c: s.reveal.c + 1, k: 0 };
   else return startVote(s, ctx);
   const isEnd = s.reveal.k === s.chains[s.reveal.c].items.length - 1;
-  ctx.setTimer(isEnd ? REVEAL_STEP_SECONDS + 3 : REVEAL_STEP_SECONDS, () => revealNext(s, ctx));
+  ctx.setTimer(revealSeconds(s) + (isEnd ? 3 : 0), () => revealNext(s, ctx));
   ctx.update();
 }
 
+/** Desenhos que vão a votos (os que ficaram em branco não entram). */
 function drawingsFor(s) {
   const list = [];
   s.chains.forEach((chain) => {
     chain.items.forEach((it, k) => {
-      if (it.type === 'draw') list.push({ did: it.did, teamId: it.teamId, prompt: chain.items[k - 1].text });
+      if (it.type === 'draw' && !it.empty) list.push({ did: it.did, teamId: it.teamId, prompt: chain.items[k - 1].text });
     });
   });
   return list;
@@ -86,7 +87,16 @@ function showResults(s, ctx) {
   s.tally = drawingsFor(s)
     .map((d) => ({ ...d, votes: count[d.did] || 0 }))
     .sort((a, b) => b.votes - a.votes);
-  for (const d of s.tally) if (d.votes) ctx.award(d.teamId, d.votes * ctx.points('garticVote'), 'Votos no Telefone estragado');
+  // a equipa com mais votos ganha o máximo da votação; as outras, em proporção
+  const byTeam = {};
+  for (const d of s.tally) byTeam[d.teamId] = (byTeam[d.teamId] || 0) + d.votes;
+  const best = Math.max(0, ...Object.values(byTeam));
+  s.votePts = {};
+  for (const [teamId, votes] of Object.entries(byTeam)) {
+    if (!votes) continue;
+    s.votePts[teamId] = Math.round((s.voteMax * votes) / best);
+    ctx.award(teamId, s.votePts[teamId], 'Votos no Telefone estragado');
+  }
   ctx.setTimer(RESULTS_SECONDS, () => ctx.finish());
   ctx.update();
 }
@@ -103,7 +113,7 @@ module.exports = {
     'Essa frase passa à seguinte, que a desenha… e assim por diante.',
     'No fim, a TV mostra como cada frase se transformou. Depois votam no melhor desenho!',
   ],
-  minTeams: 2,
+  minTeams: 3, // com 2 equipas cada uma só podia votar na outra
   options: [
     { key: 'steps', label: 'Etapas máximas (limitado ao nº de equipas)', min: 2, max: 8, step: 1, default: 6 },
     { key: 'drawTime', label: 'Segundos para desenhar', min: 30, max: 120, step: 10, default: 60 },
@@ -127,6 +137,10 @@ module.exports = {
       votes: {},
       tally: null,
     };
+    // metade dos pontos por completar as etapas, metade pela votação
+    const max = ctx.share(1);
+    s.stepPts = Math.floor(max / 2 / s.S);
+    s.voteMax = max - s.stepPts * s.S;
     startStep(s, ctx);
     return s;
   },
@@ -226,7 +240,7 @@ module.exports = {
     if (s.stage === 'results') {
       const mine = (s.tally || []).filter((d) => d.teamId === team.id);
       v.votesReceived = mine.reduce((a, d) => a + d.votes, 0);
-      v.pointsEach = ctx.points('garticVote');
+      v.pts = (s.votePts && s.votePts[team.id]) || 0;
     }
     return v;
   },

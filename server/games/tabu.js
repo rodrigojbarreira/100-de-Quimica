@@ -3,11 +3,12 @@
 const READY_SECONDS = 7;
 const RESULTS_SECONDS = 12;
 const MAX_PASSES = 3;
+const GOAL = 5; // palavras por turno: com 5 a equipa já ganhou o máximo do turno
 
 function prepare(s, ctx) {
   s.stage = 'ready';
   s.per = {};
-  for (const t of ctx.teams) s.per[t.id] = { deck: ctx.pick('tabu', 10), idx: 0, got: [], passed: [], banned: [], passes: 0, pts: 0 };
+  for (const t of ctx.teams) s.per[t.id] = { deck: [], idx: 0, got: [], passed: [], banned: [], passes: 0, pts: 0 };
   ctx.setTimer(READY_SECONDS, () => play(s, ctx));
 }
 
@@ -33,8 +34,10 @@ function next(s, ctx) {
   ctx.update();
 }
 
+const penalty = (s) => Math.round(s.each / 2);
+
 function current(per, ctx) {
-  if (per.idx >= per.deck.length) per.deck.push(...ctx.pick('tabu', 6));
+  if (per.idx >= per.deck.length) per.deck.push(...ctx.pick('tabu', 1)); // uma de cada vez: só conta como vista a que aparece
   return per.deck[per.idx];
 }
 
@@ -43,12 +46,13 @@ module.exports = {
   name: 'Palavra proibida',
   icon: '🤐',
   category: 'Comunicação',
+  chemistry: true,
   description: 'Descreve a palavra sem dizer nenhuma das palavras proibidas.',
   rules: [
     'Quem descreve fica com o telemóvel e vê a palavra e as palavras proibidas.',
     'Não se pode dizer a palavra, nenhuma proibida, nem partes delas. Gestos também não!',
     'Se escapar uma proibida, toquem em "Disse uma proibida": perdem pontos e passa à seguinte.',
-    'Podem passar até 3 palavras. No turno seguinte trocam de papéis.',
+    'Podem passar até 3 palavras. Com 5 certas ganham o máximo do turno. No turno seguinte trocam de papéis.',
   ],
   minTeams: 1,
   options: [
@@ -57,7 +61,7 @@ module.exports = {
   ],
 
   start(ctx, opts) {
-    const s = { turn: 0, turns: opts.turns, time: opts.time, stage: 'ready', per: {} };
+    const s = { each: ctx.share(opts.turns * GOAL), turn: 0, turns: opts.turns, time: opts.time, stage: 'ready', per: {} };
     prepare(s, ctx);
     return s;
   },
@@ -65,13 +69,14 @@ module.exports = {
   onTeam(s, ctx, team, type, p) {
     if (s.stage !== 'play' || p.turn !== s.turn) return;
     const per = s.per[team.id];
-    if (!per || p.idx !== per.idx) return; // evita toques repetidos
+    if (!per || per.got.length >= GOAL || p.idx !== per.idx) return; // evita toques repetidos
     const word = current(per, ctx);
     if (type === 'got') {
       per.got.push(word.w);
-      per.pts += ctx.points('tabu');
-      ctx.award(team.id, ctx.points('tabu'), 'Palavra proibida');
+      per.pts += s.each;
+      ctx.award(team.id, s.each, 'Palavra proibida');
       per.idx++;
+      if (ctx.teams.every((t) => s.per[t.id] && s.per[t.id].got.length >= GOAL)) ctx.setTimer(1.5, () => results(s, ctx));
     } else if (type === 'pass') {
       if (per.passes >= MAX_PASSES) return;
       per.passes++;
@@ -79,7 +84,7 @@ module.exports = {
       per.idx++;
     } else if (type === 'banned') {
       per.banned.push(word.w);
-      const pen = ctx.points('tabuPenalty');
+      const pen = Math.min(per.pts, penalty(s)); // nunca fica abaixo de zero no turno
       if (pen) {
         per.pts -= pen;
         ctx.award(team.id, -pen, 'Palavra proibida (penalização)');
@@ -111,6 +116,7 @@ module.exports = {
           speaker: t.players[s.turn % 2],
           guesser: t.players[1 - (s.turn % 2)],
           count: per.got.length,
+          goal: GOAL,
           slips: per.banned.length,
           pts: per.pts,
           got: s.stage === 'results' ? per.got : undefined,
@@ -133,10 +139,12 @@ module.exports = {
       speaker: team.players[s.turn % 2],
       guesser: team.players[1 - (s.turn % 2)],
       count: per ? per.got.length : 0,
-      pointsEach: ctx.points('tabu'),
-      penalty: ctx.points('tabuPenalty'),
+      pointsEach: s.each,
+      penalty: penalty(s),
+      goal: GOAL,
+      full: !!per && per.got.length >= GOAL,
     };
-    if (per && s.stage === 'play') {
+    if (per && s.stage === 'play' && !v.full) {
       const w = current(per, ctx);
       v.word = w.w;
       v.banned = w.banned;

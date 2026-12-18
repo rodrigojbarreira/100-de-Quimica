@@ -1,5 +1,6 @@
 'use strict';
-const { matches, cleanText } = require('../util');
+const { matches, cleanText, shuffle, speedPoints } = require('../util');
+const content = require('../content');
 
 const REVEAL_SECONDS = 7;
 const DIFF = { 1: 'Fácil', 2: 'Média', 3: 'Difícil' };
@@ -28,28 +29,53 @@ function answerText(q, a) {
   return opts[a] != null ? opts[a] : null;
 }
 
-function scoreFor(ctx, s, q, ans) {
-  if (!ans.ok) return 0;
-  const base = ctx.points('quizCorrect') + (q.diff === 3 ? ctx.points('quizHardBonus') : 0);
-  const bonus = Math.round(ctx.points('speedBonus') * Math.max(0, 1 - ans.elapsed / (s.time * 1000)));
-  return base + bonus;
+function scoreFor(s, ans) {
+  return ans.ok ? speedPoints(s.each, ans.left, s.time) : 0;
+}
+
+/**
+ * Baralha as opções de cada pergunta de escolha múltipla, para a letra certa não se adivinhar.
+ * A letra certa nunca calha três vezes seguidas na mesma posição.
+ */
+function shuffleOptions(qs) {
+  const last = [];
+  return qs.map((q) => {
+    if (q.type !== 'mc') return q;
+    const right = q.options[q.answer];
+    let options;
+    do options = shuffle(q.options);
+    while (last.length === 2 && last.every((x) => x === options.indexOf(right)));
+    const answer = options.indexOf(right);
+    last.push(answer);
+    if (last.length > 2) last.shift();
+    return { ...q, options, answer };
+  });
+}
+
+/**
+ * Há mais afirmações verdadeiras do que falsas no banco. Em cada jogo ficam de fora as verdadeiras
+ * a mais (sorteadas), para "Verdadeiro" não ser sempre a melhor aposta.
+ */
+function balancedTrueFalse(level) {
+  const vf = content.quiz.filter((q) => q.type === 'vf' && level(q));
+  const trues = shuffle(vf.filter((q) => q.answer === 0));
+  const out = new Set(trues.slice(vf.length - trues.length).map((q) => q.id));
+  return (q) => level(q) && !out.has(q.id);
 }
 
 function ask(s, ctx) {
   s.stage = 'question';
   s.answers = {};
-  s.askedAt = Date.now();
   ctx.setTimer(s.time, () => reveal(s, ctx));
 }
 
 function reveal(s, ctx) {
   if (s.stage !== 'question') return;
   s.stage = 'reveal';
-  const q = s.qs[s.i];
   for (const t of ctx.teams) {
     const a = s.answers[t.id];
     if (!a) continue;
-    a.pts = scoreFor(ctx, s, q, a);
+    a.pts = scoreFor(s, a);
     if (a.pts) ctx.award(t.id, a.pts, 'Conhecimento geral');
   }
   ctx.setTimer(REVEAL_SECONDS, () => advance(s, ctx));
@@ -72,8 +98,7 @@ module.exports = {
   rules: [
     'Todas as equipas respondem ao mesmo tempo no telemóvel.',
     'Só há uma resposta por equipa: pensem antes de tocar.',
-    'Quanto mais depressa acertarem, mais pontos de bónus.',
-    'As perguntas difíceis valem pontos extra.',
+    'Todas as perguntas valem o mesmo. Quem acerta depressa ganha um pouco mais.',
   ],
   minTeams: 1,
   options: [
@@ -83,16 +108,12 @@ module.exports = {
   ],
 
   start(ctx, opts) {
-    // 1: fáceis e médias · 2: médias e difíceis · 3: só difíceis (completa com médias se faltarem)
-    let qs;
-    if (opts.level === 1) qs = ctx.pick('quiz', opts.count, (q) => q.diff <= 2);
-    else if (opts.level === 3) {
-      qs = ctx.pick('quiz', opts.count, (q) => q.diff === 3);
-      if (qs.length < opts.count) qs = qs.concat(ctx.pick('quiz', opts.count - qs.length, (q) => q.diff === 2));
-    } else qs = ctx.pick('quiz', opts.count, (q) => q.diff >= 2);
+    // 1: fáceis e médias · 2: médias e difíceis · 3: só difíceis
+    const level = { 1: (q) => q.diff <= 2, 2: (q) => q.diff >= 2, 3: (q) => q.diff === 3 }[opts.level];
+    const qs = ctx.pick('quiz', opts.count, balancedTrueFalse(level), 'cat');
     // começa pelas mais fáceis e vai subindo
     qs.sort((a, b) => a.diff - b.diff);
-    const s = { qs, i: 0, time: opts.time, stage: 'question', answers: {}, askedAt: 0 };
+    const s = { qs: shuffleOptions(qs), i: 0, time: opts.time, each: ctx.share(qs.length), stage: 'question', answers: {} };
     ask(s, ctx);
     return s;
   },
@@ -113,7 +134,7 @@ module.exports = {
       if (!Number.isInteger(value) || value < 0 || value >= n) return;
       ok = value === q.answer;
     }
-    s.answers[team.id] = { value, ok, elapsed: Date.now() - s.askedAt, pts: 0 };
+    s.answers[team.id] = { value, ok, left: ctx.remaining(), pts: 0 };
     if (ctx.teams.every((t) => s.answers[t.id])) {
       ctx.setTimer(1.2, () => reveal(s, ctx));
     }
@@ -129,10 +150,9 @@ module.exports = {
       // o anfitrião pode corrigir a validação automática de respostas escritas
       const a = s.answers[p.teamId];
       if (!a) return;
-      const q = s.qs[s.i];
       if (a.pts) ctx.award(p.teamId, -a.pts, 'Correção do anfitrião');
       a.ok = !a.ok;
-      a.pts = a.ok ? ctx.points('quizCorrect') + (q.diff === 3 ? ctx.points('quizHardBonus') : 0) : 0;
+      a.pts = scoreFor(s, a);
       if (a.pts) ctx.award(p.teamId, a.pts, 'Correção do anfitrião');
       ctx.update();
     }

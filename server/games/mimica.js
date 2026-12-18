@@ -3,11 +3,12 @@
 const READY_SECONDS = 7;
 const RESULTS_SECONDS = 12;
 const MAX_PASSES = 3;
+const GOAL = 5; // palavras por turno: com 5 a equipa já ganhou o máximo do turno
 
 function prepare(s, ctx) {
   s.stage = 'ready';
   s.per = {};
-  for (const t of ctx.teams) s.per[t.id] = { deck: ctx.pick('mimica', 12), idx: 0, got: [], passed: [], passes: 0 };
+  for (const t of ctx.teams) s.per[t.id] = { deck: [], idx: 0, got: [], passed: [], passes: 0 };
   ctx.setTimer(READY_SECONDS, () => play(s, ctx));
 }
 
@@ -34,7 +35,7 @@ function next(s, ctx) {
 }
 
 function current(per, ctx) {
-  if (per.idx >= per.deck.length) per.deck.push(...ctx.pick('mimica', 6));
+  if (per.idx >= per.deck.length) per.deck.push(...ctx.pick('mimica', 1)); // uma de cada vez: só conta como vista a que aparece
   return per.deck[per.idx];
 }
 
@@ -43,11 +44,13 @@ module.exports = {
   name: 'Mímica',
   icon: '🎭',
   category: 'Comunicação',
+  chemistry: true,
   description: 'Um representa sem falar, o outro adivinha. Contra o relógio!',
   rules: [
     'Quem faz mímica fica com o telemóvel e vê a palavra.',
     'Proibido falar, escrever ou apontar para objetos com a resposta.',
     'Quando o colega acertar, toquem em "Acertou!". Podem passar até 3 palavras.',
+    'Com 5 palavras certas a equipa ganha o máximo do turno.',
     'No turno seguinte trocam de papéis. Todas as equipas jogam ao mesmo tempo!',
   ],
   minTeams: 1,
@@ -57,7 +60,7 @@ module.exports = {
   ],
 
   start(ctx, opts) {
-    const s = { turn: 0, turns: opts.turns, time: opts.time, stage: 'ready', per: {} };
+    const s = { each: ctx.share(opts.turns * GOAL), turn: 0, turns: opts.turns, time: opts.time, stage: 'ready', per: {} };
     prepare(s, ctx);
     return s;
   },
@@ -65,12 +68,13 @@ module.exports = {
   onTeam(s, ctx, team, type, p) {
     if (s.stage !== 'play' || p.turn !== s.turn) return;
     const per = s.per[team.id];
-    if (!per || p.idx !== per.idx) return; // evita toques repetidos
+    if (!per || per.got.length >= GOAL || p.idx !== per.idx) return; // evita toques repetidos
     const word = current(per, ctx);
     if (type === 'got') {
       per.got.push(word.w);
-      ctx.award(team.id, ctx.points('mimica'), 'Mímica');
+      ctx.award(team.id, s.each, 'Mímica');
       per.idx++;
+      if (ctx.teams.every((t) => s.per[t.id] && s.per[t.id].got.length >= GOAL)) ctx.setTimer(1.5, () => results(s, ctx));
     } else if (type === 'pass') {
       if (per.passes >= MAX_PASSES) return;
       per.passes++;
@@ -102,6 +106,7 @@ module.exports = {
           actor: t.players[s.turn % 2],
           guesser: t.players[1 - (s.turn % 2)],
           count: per.got.length,
+          goal: GOAL,
           got: s.stage === 'results' ? per.got : undefined,
           passed: s.stage === 'results' ? per.passed : undefined,
         };
@@ -121,9 +126,11 @@ module.exports = {
       actor: team.players[s.turn % 2],
       guesser: team.players[1 - (s.turn % 2)],
       count: per ? per.got.length : 0,
-      pointsEach: ctx.points('mimica'),
+      pointsEach: s.each,
+      goal: GOAL,
+      full: !!per && per.got.length >= GOAL,
     };
-    if (per && s.stage === 'play') {
+    if (per && s.stage === 'play' && !v.full) {
       const w = current(per, ctx);
       v.word = w.w;
       v.cat = w.cat;

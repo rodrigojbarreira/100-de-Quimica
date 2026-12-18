@@ -1,14 +1,41 @@
 'use strict';
-const { cleanText, normalize, similarity } = require('../util');
+const { cleanText, normalize, levenshtein, tolerance, similarity } = require('../util');
+const dicionario = require('../dicionario');
+const juri = require('../juri');
 
 const READY_SECONDS = 6;
 const STOP_SECONDS = 10;
 const REVEAL_SECONDS = 18;
+const MIN_WORDS = 3; // uma categoria só sai se houver pelo menos estas palavras com a letra
+
+// palavras já normalizadas, por categoria e letra
+const index = {};
+for (const [cat, words] of Object.entries(dicionario)) {
+  index[cat] = {};
+  for (const w of words) {
+    const n = normalize(w);
+    if (n) (index[cat][n[0]] = index[cat][n[0]] || new Set()).add(n);
+  }
+}
+const wordsFor = (cat, letter) => (index[cat] && index[cat][letter.toLowerCase()]) || new Set();
+
+const singular = (n) => n.replace(/s\b/g, '');
+
+/** A palavra está no dicionário da categoria? Aceita plurais, pequenos erros e "arroz de qualquer coisa". */
+function known(cat, letter, text) {
+  const a = normalize(text);
+  for (const w of wordsFor(cat, letter)) {
+    if (a === w || singular(a) === singular(w) || a.startsWith(w + ' ')) return true;
+    if (a[0] === w[0] && levenshtein(a, w) <= tolerance(Math.min(a.length, w.length))) return true;
+  }
+  return false;
+}
 
 function prepare(s, ctx) {
   s.stage = 'ready';
   s.letter = ctx.pick('letras', 1)[0].l;
-  s.cats = ctx.pick('categorias', s.count).map((x) => x.c);
+  s.cats = ctx.pick('categorias', s.count, (x) => wordsFor(x.c, s.letter).size >= MIN_WORDS).map((x) => x.c);
+  s.jury = null;
   s.stopBy = null;
   s.per = {};
   for (const t of ctx.teams) s.per[t.id] = { answers: s.cats.map(() => ''), done: false, marks: null, pts: 0 };
@@ -18,7 +45,7 @@ function prepare(s, ctx) {
 function play(s, ctx) {
   if (s.stage !== 'ready') return;
   s.stage = 'play';
-  ctx.setTimer(s.time, () => reveal(s, ctx));
+  ctx.setTimer(s.time, () => check(s, ctx));
   ctx.update();
 }
 
@@ -28,17 +55,42 @@ function validStart(text, letter) {
   return n.length >= 2 && n[0] === letter.toLowerCase();
 }
 
-function answerPoints(ctx, m) {
-  return m.ok ? ctx.points('categoria') + (m.unique ? ctx.points('categoriaUnique') : 0) : 0;
+/** Original vale o máximo; repetida por outra equipa vale metade. */
+function answerPoints(s, m) {
+  return m.ok ? (m.unique ? s.each : Math.round(s.each / 2)) : 0;
+}
+
+/** Fim do tempo: o jogo valida o que sabe; o resto vai a votos nas outras equipas. */
+function check(s, ctx) {
+  if (s.stage !== 'play') return;
+  const doubts = [];
+  let most = 0;
+  for (const t of ctx.teams) {
+    const per = s.per[t.id];
+    per.marks = per.answers.map((a) => ({ text: a, ok: false, unique: false, pts: 0 }));
+    per.marks.forEach((m, ci) => {
+      if (!m.text || !validStart(m.text, s.letter)) return;
+      if (known(s.cats[ci], s.letter, m.text)) m.ok = true;
+      else doubts.push({ teamId: t.id, ci, label: s.cats[ci], text: m.text });
+    });
+  }
+  if (!doubts.length || ctx.teams.length < 2) return reveal(s, ctx);
+  s.stage = 'judge';
+  s.jury = juri.create(doubts);
+  for (const t of ctx.teams) most = Math.max(most, juri.pending(s.jury, t.id));
+  s.judgeTime = Math.min(45, 12 + 3 * most);
+  ctx.setTimer(s.judgeTime, () => reveal(s, ctx));
+  ctx.update();
 }
 
 function reveal(s, ctx) {
-  if (s.stage !== 'play') return;
+  if (s.stage !== 'play' && s.stage !== 'judge') return;
   s.stage = 'reveal';
   const teams = ctx.teams;
-  for (const t of teams) {
-    const per = s.per[t.id];
-    per.marks = per.answers.map((a) => ({ text: a, ok: !!a && validStart(a, s.letter), unique: false, pts: 0 }));
+  for (const it of s.jury ? s.jury.items : []) {
+    const m = s.per[it.teamId].marks[it.ci];
+    m.ok = juri.tally(s.jury, it.key).ok;
+    m.voted = true;
   }
   s.cats.forEach((_, ci) => {
     for (const t of teams) {
@@ -49,7 +101,7 @@ function reveal(s, ctx) {
   });
   for (const t of teams) {
     const per = s.per[t.id];
-    for (const m of per.marks) m.pts = answerPoints(ctx, m);
+    for (const m of per.marks) m.pts = answerPoints(s, m);
     per.pts = per.marks.reduce((a, m) => a + m.pts, 0);
     if (per.pts) ctx.award(t.id, per.pts, 'Desafio de categorias');
   }
@@ -74,7 +126,8 @@ module.exports = {
   rules: [
     'Todas as palavras têm de começar pela letra sorteada.',
     'A dupla escreve em conjunto no mesmo telemóvel.',
-    'Resposta certa dá pontos. Se mais nenhuma equipa escreveu o mesmo, há bónus!',
+    'O jogo confirma as palavras sozinho. As que não conhecer são decididas pelas outras equipas.',
+    'Resposta que mais ninguém deu vale o máximo; repetida por outra equipa vale metade.',
     'Quem preencher tudo pode carregar em STOP: as outras equipas ficam só com 10 segundos.',
   ],
   minTeams: 1,
@@ -85,12 +138,17 @@ module.exports = {
   ],
 
   start(ctx, opts) {
-    const s = { round: 0, rounds: opts.rounds, count: opts.count, time: opts.time, stage: 'ready', per: {} };
+    const s = { each: ctx.share(opts.rounds * opts.count), round: 0, rounds: opts.rounds, count: opts.count, time: opts.time, stage: 'ready', per: {} };
     prepare(s, ctx);
     return s;
   },
 
   onTeam(s, ctx, team, type, p) {
+    if (type === 'judge' && s.stage === 'judge' && p.round === s.round) {
+      juri.vote(s.jury, team.id, p.key, p.yes);
+      if (juri.complete(s.jury, ctx.teams)) ctx.setTimer(1.5, () => reveal(s, ctx));
+      return;
+    }
     if (s.stage !== 'play' || p.round !== s.round) return;
     const per = s.per[team.id];
     if (!per || per.done) return;
@@ -100,16 +158,17 @@ module.exports = {
       per.done = true;
       if (type === 'stop' && !s.stopBy) {
         s.stopBy = team.id;
-        if (ctx.remaining() > STOP_SECONDS * 1000) ctx.setTimer(STOP_SECONDS, () => reveal(s, ctx));
+        if (ctx.remaining() > STOP_SECONDS * 1000) ctx.setTimer(STOP_SECONDS, () => check(s, ctx));
       }
-      if (ctx.teams.every((t) => s.per[t.id] && s.per[t.id].done)) ctx.setTimer(1.5, () => reveal(s, ctx));
+      if (ctx.teams.every((t) => s.per[t.id] && s.per[t.id].done)) ctx.setTimer(1.5, () => check(s, ctx));
     }
   },
 
   onHost(s, ctx, type, p) {
     if (type === 'next') {
       if (s.stage === 'ready') play(s, ctx);
-      else if (s.stage === 'play') reveal(s, ctx);
+      else if (s.stage === 'play') check(s, ctx);
+      else if (s.stage === 'judge') reveal(s, ctx);
       else next(s, ctx);
     }
     if (type === 'toggle' && s.stage === 'reveal') {
@@ -119,7 +178,7 @@ module.exports = {
       if (m.pts) ctx.award(p.teamId, -m.pts, 'Correção do anfitrião');
       per.pts -= m.pts;
       m.ok = !m.ok;
-      m.pts = answerPoints(ctx, m);
+      m.pts = answerPoints(s, m);
       per.pts += m.pts;
       if (m.pts) ctx.award(p.teamId, m.pts, 'Correção do anfitrião');
     }
@@ -142,6 +201,11 @@ module.exports = {
         return { teamId: t.id, filled: per.answers.filter(Boolean).length, done: !!per.done };
       }),
     };
+    if (s.stage === 'judge') {
+      v.total = s.judgeTime;
+      v.doubts = s.jury.items.map((it) => ({ teamId: it.teamId, label: it.label, text: it.text }));
+      v.judged = ctx.teams.filter((t) => !juri.pending(s.jury, t.id)).map((t) => t.id);
+    }
     if (s.stage === 'reveal') {
       v.results = ctx.teams.map((t) => {
         const per = s.per[t.id] || {};
@@ -160,7 +224,7 @@ module.exports = {
   team(s, ctx, team) {
     const per = s.per[team.id] || { answers: [], done: false };
     const v = {
-      key: `categorias-${s.round}-${s.stage}-${per.done ? 1 : 0}`,
+      key: `categorias-${s.round}-${s.stage}-${s.stage === 'play' && per.done ? 1 : 0}`,
       stage: s.stage,
       round: s.round,
       rounds: s.rounds,
@@ -173,6 +237,10 @@ module.exports = {
       stoppedByMe: s.stopBy === team.id,
     };
     if (s.stage === 'play') v.answers = per.answers;
+    if (s.stage === 'judge') {
+      v.total = s.judgeTime;
+      v.jury = juri.teamView(s.jury, team.id);
+    }
     if (s.stage === 'reveal') {
       v.marks = per.marks || [];
       v.pts = per.pts || 0;

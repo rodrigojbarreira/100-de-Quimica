@@ -3,12 +3,13 @@ const { cleanText, similarity } = require('../util');
 
 const REVEAL_SECONDS = 9;
 
-// ---------------- Quanto conheces a tua dupla ----------------
+// ---------------- Quem é mais provável…? ----------------
+// Cada jogador aponta, em segredo, um dos dois nomes da equipa. Se apontarem a mesma pessoa, ganham pontos.
 
 function duplaAsk(s, ctx) {
   s.stage = 'answer';
   s.per = {};
-  for (const t of ctx.teams) s.per[t.id] = { subject: null, guess: null };
+  for (const t of ctx.teams) s.per[t.id] = { a: null, b: null };
   ctx.setTimer(s.time, () => duplaReveal(s, ctx));
 }
 
@@ -17,9 +18,9 @@ function duplaReveal(s, ctx) {
   s.stage = 'reveal';
   for (const t of ctx.teams) {
     const p = s.per[t.id];
-    p.ok = p.subject != null && p.guess != null && p.subject === p.guess;
-    p.pts = p.ok ? ctx.points('dupla') : 0;
-    if (p.pts) ctx.award(t.id, p.pts, 'Quanto conheces a tua dupla');
+    p.ok = p.a != null && p.b != null && p.a === p.b;
+    p.pts = p.ok ? s.each : 0;
+    if (p.pts) ctx.award(t.id, p.pts, 'Quem é mais provável?');
   }
   ctx.setTimer(REVEAL_SECONDS, () => duplaNext(s, ctx));
 }
@@ -32,45 +33,50 @@ function duplaNext(s, ctx) {
   ctx.update();
 }
 
+/** Quem responde primeiro troca a cada pergunta. */
+function order(s) {
+  return s.i % 2 === 0 ? [0, 1] : [1, 0];
+}
+
+function pickName(team, v) {
+  return v == null ? null : team.players[v];
+}
+
 const dupla = {
   id: 'dupla',
-  name: 'Quanto conheces a tua dupla?',
-  icon: '💞',
+  name: 'Quem é mais provável?',
+  icon: '👉',
   category: 'Cumplicidade',
-  description: 'Um responde em segredo sobre si próprio. O outro tenta adivinhar.',
+  chemistry: true,
+  description: 'Quem é mais provável de adormecer no sofá? Cada um aponta em segredo. Apontaram a mesma pessoa?',
   rules: [
-    'O telemóvel diz quem responde primeiro. O colega não pode espreitar!',
-    'Depois passam o telemóvel e o outro tenta adivinhar a resposta.',
-    'Se coincidirem, ganham pontos. As respostas aparecem na TV.',
-    'Em cada pergunta os papéis trocam.',
+    'Aparece uma pergunta como "Quem é mais provável de perder as chaves?".',
+    'Um de cada vez, e sem o colega ver, cada um escolhe um dos dois nomes.',
+    'Se os dois apontarem a mesma pessoa, ganham pontos.',
+    'Sejam sinceros: a revelação mostra quem apontou quem!',
   ],
   minTeams: 1,
   options: [
-    { key: 'count', label: 'Número de perguntas', min: 2, max: 12, step: 1, default: 4 },
-    { key: 'time', label: 'Segundos por pergunta', min: 30, max: 120, step: 5, default: 60 },
+    { key: 'count', label: 'Número de perguntas', min: 2, max: 12, step: 1, default: 5 },
+    { key: 'time', label: 'Segundos por pergunta', min: 20, max: 90, step: 5, default: 40 },
   ],
 
   start(ctx, opts) {
-    const s = { qs: ctx.pick('dupla', opts.count), i: 0, time: opts.time, stage: 'answer', per: {} };
+    const s = { qs: ctx.pick('dupla', opts.count), each: ctx.share(opts.count), i: 0, time: opts.time, stage: 'answer', per: {} };
     duplaAsk(s, ctx);
     return s;
   },
 
-  roles(s, team) {
-    const subj = s.i % 2;
-    return { subjectName: team.players[subj], guesserName: team.players[1 - subj] };
-  },
-
   onTeam(s, ctx, team, type, p) {
-    if (s.stage !== 'answer' || p.i !== s.i) return;
+    if (type !== 'pick' || s.stage !== 'answer' || p.i !== s.i) return;
     const per = s.per[team.id];
-    const q = s.qs[s.i];
     const v = Number(p.value);
-    if (!per || !Number.isInteger(v) || v < 0 || v >= q.options.length) return;
-    if (type === 'subject' && per.subject == null) per.subject = v;
-    else if (type === 'guess' && per.subject != null && per.guess == null) per.guess = v;
+    if (!per || (v !== 0 && v !== 1)) return;
+    const [first, second] = order(s);
+    if (p.who === first && per.a == null) per.a = v;
+    else if (p.who === second && per.a != null && per.b == null) per.b = v;
     else return;
-    if (ctx.teams.every((t) => s.per[t.id] && s.per[t.id].guess != null)) ctx.setTimer(1.5, () => duplaReveal(s, ctx));
+    if (ctx.teams.every((t) => s.per[t.id] && s.per[t.id].b != null)) ctx.setTimer(1.5, () => duplaReveal(s, ctx));
   },
 
   onHost(s, ctx, type) {
@@ -87,26 +93,24 @@ const dupla = {
       stage: s.stage,
       i: s.i,
       n: s.qs.length,
-      text: q.other.replace('de {n}', 'da tua dupla').replace('{n}', 'a tua dupla'),
-      options: q.options,
+      text: q.q,
       deadline: ctx.deadline(),
       total: s.time,
       progress: ctx.teams.map((t) => {
         const p = s.per[t.id] || {};
-        return { teamId: t.id, step: p.guess != null ? 2 : p.subject != null ? 1 : 0 };
+        return { teamId: t.id, step: p.b != null ? 2 : p.a != null ? 1 : 0 };
       }),
     };
     if (s.stage === 'reveal') {
       v.results = ctx.teams.map((t) => {
         const p = s.per[t.id] || {};
-        const r = dupla.roles(s, t);
+        const [first, second] = order(s);
         return {
           teamId: t.id,
-          subjectName: r.subjectName,
-          guesserName: r.guesserName,
-          question: q.other.replace('{n}', r.subjectName),
-          subject: p.subject != null ? q.options[p.subject] : null,
-          guess: p.guess != null ? q.options[p.guess] : null,
+          picks: [
+            { who: t.players[first], pick: pickName(t, p.a) },
+            { who: t.players[second], pick: pickName(t, p.b) },
+          ],
           ok: !!p.ok,
           pts: p.pts || 0,
         };
@@ -118,8 +122,8 @@ const dupla = {
   team(s, ctx, team) {
     const q = s.qs[s.i];
     const p = s.per[team.id] || {};
-    const r = dupla.roles(s, team);
-    const step = s.stage === 'reveal' ? 'reveal' : p.subject == null ? 'subject' : p.guess == null ? 'guess' : 'done';
+    const [first, second] = order(s);
+    const step = s.stage === 'reveal' ? 'reveal' : p.a == null ? 'first' : p.b == null ? 'second' : 'done';
     const v = {
       key: `dupla-${s.i}-${step}`,
       stage: s.stage,
@@ -128,14 +132,16 @@ const dupla = {
       n: s.qs.length,
       deadline: ctx.deadline(),
       total: s.time,
-      ...r,
-      options: q.options,
-      selfText: q.self,
-      otherText: q.other.replace('{n}', r.subjectName),
+      text: q.q,
+      players: team.players,
+      first,
+      second,
     };
     if (s.stage === 'reveal') {
-      v.subject = p.subject != null ? q.options[p.subject] : null;
-      v.guess = p.guess != null ? q.options[p.guess] : null;
+      v.picks = [
+        { who: team.players[first], pick: pickName(team, p.a) },
+        { who: team.players[second], pick: pickName(team, p.b) },
+      ];
       v.ok = !!p.ok;
       v.pts = p.pts || 0;
     }
@@ -152,8 +158,8 @@ function sinAsk(s, ctx) {
   ctx.setTimer(s.time, () => sinReveal(s, ctx));
 }
 
-function sinPoints(ctx, level) {
-  return level === 2 ? ctx.points('sintonia') : level === 1 ? ctx.points('sintoniaPartial') : 0;
+function sinPoints(s, level) {
+  return level === 2 ? s.each : level === 1 ? Math.round(s.each / 2) : 0;
 }
 
 function sinReveal(s, ctx) {
@@ -162,7 +168,12 @@ function sinReveal(s, ctx) {
   for (const t of ctx.teams) {
     const p = s.per[t.id];
     p.level = p.a && p.b ? similarity(p.a, p.b) : 0;
-    p.pts = sinPoints(ctx, p.level);
+    // combinar uma palavra e escrevê-la sempre não vale: cada resposta só conta uma vez por jogo
+    const said = (s.said[t.id] = s.said[t.id] || []);
+    p.repeated = p.level > 0 && said.some((x) => similarity(x, p.a) === 2);
+    if (p.repeated) p.level = 0;
+    else if (p.level) said.push(p.a);
+    p.pts = sinPoints(s, p.level);
     if (p.pts) ctx.award(t.id, p.pts, 'Em sintonia');
   }
   ctx.setTimer(REVEAL_SECONDS, () => sinNext(s, ctx));
@@ -181,12 +192,13 @@ const sintonia = {
   name: 'Em sintonia',
   icon: '🎯',
   category: 'Cumplicidade',
+  chemistry: true,
   description: 'Os dois respondem à mesma pergunta, cada um sem ver o outro. Pensam igual?',
   rules: [
     'Primeiro responde um, escrevendo a resposta. O colega não espreita.',
     'Depois responde o outro, sem ver o que foi escrito.',
     'Respostas iguais valem a pontuação máxima. Parecidas valem metade.',
-    'O anfitrião pode corrigir a decisão se a máquina se enganar.',
+    'Não vale combinar: a mesma resposta só conta uma vez em todo o jogo.',
   ],
   minTeams: 1,
   options: [
@@ -195,7 +207,7 @@ const sintonia = {
   ],
 
   start(ctx, opts) {
-    const s = { qs: ctx.pick('sintonia', opts.count), i: 0, time: opts.time, stage: 'answer', per: {} };
+    const s = { qs: ctx.pick('sintonia', opts.count), each: ctx.share(opts.count), i: 0, time: opts.time, stage: 'answer', per: {}, said: {} };
     sinAsk(s, ctx);
     return s;
   },
@@ -220,8 +232,9 @@ const sintonia = {
       const per = s.per[p.teamId];
       if (!per) return;
       if (per.pts) ctx.award(p.teamId, -per.pts, 'Correção do anfitrião');
+      per.repeated = false;
       per.level = per.level === 2 ? 0 : per.level === 1 ? 2 : 1;
-      per.pts = sinPoints(ctx, per.level);
+      per.pts = sinPoints(s, per.level);
       if (per.pts) ctx.award(p.teamId, per.pts, 'Correção do anfitrião');
     }
     ctx.update();
@@ -245,7 +258,7 @@ const sintonia = {
     if (s.stage === 'reveal') {
       v.results = ctx.teams.map((t) => {
         const p = s.per[t.id] || {};
-        return { teamId: t.id, names: t.players, a: p.a, b: p.b, level: p.level || 0, pts: p.pts || 0 };
+        return { teamId: t.id, names: t.players, a: p.a, b: p.b, level: p.level || 0, repeated: !!p.repeated, pts: p.pts || 0 };
       });
     }
     return v;
@@ -266,7 +279,7 @@ const sintonia = {
       deadline: ctx.deadline(),
       total: s.time,
     };
-    if (s.stage === 'reveal') Object.assign(v, { a: p.a, b: p.b, level: p.level || 0, pts: p.pts || 0 });
+    if (s.stage === 'reveal') Object.assign(v, { a: p.a, b: p.b, level: p.level || 0, repeated: !!p.repeated, pts: p.pts || 0 });
     return v;
   },
 };

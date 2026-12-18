@@ -4,7 +4,6 @@ const util = require('../util');
 const READY_SECONDS = 8;
 const RESULTS_SECONDS = 15;
 const COLORS = ['#d7263d', '#1f8a4c', '#1e6fd9', '#f2a81d', '#8b4bd8', '#1d1d1d'];
-const GRID = 12;
 
 const did = (s, teamId) => `mestre-${s.round}-${teamId}`;
 
@@ -61,55 +60,56 @@ function makeFigure(n) {
 
 // ---------- Semelhança ----------
 
-/** Converte traços numa grelha de células ocupadas. */
-function cellsOf(strokes) {
-  const set = new Set();
-  const mark = (x, y) => set.add(Math.min(GRID - 1, Math.floor(x * GRID)) * GRID + Math.min(GRID - 1, Math.floor(y * GRID)));
-  for (const s of strokes) {
-    const p = s.pts;
-    if (p.length >= 2) mark(p[0], p[1]);
-    for (let i = 2; i + 1 < p.length; i += 2) {
-      const x0 = p[i - 2];
-      const y0 = p[i - 1];
-      const dx = p[i] - x0;
-      const dy = p[i + 1] - y0;
-      const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy) / 0.02));
-      for (let k = 1; k <= steps; k++) mark(x0 + (dx * k) / steps, y0 + (dy * k) / steps);
-    }
-  }
-  return set;
-}
+const STEP = 0.02; // distância entre amostras ao longo do traço
+const NEAR = 0.09; // a esta distância, um ponto já vale cerca de um terço
+const BASELINE = 0.3; // o que se consegue a desenhar ao calhas não dá pontos
 
-function dilate(set) {
-  const out = new Set();
-  for (const c of set) {
-    const x = Math.floor(c / GRID);
-    const y = c % GRID;
-    for (let dx = -1; dx <= 1; dx++) {
-      for (let dy = -1; dy <= 1; dy++) {
-        const nx = x + dx;
-        const ny = y + dy;
-        if (nx >= 0 && ny >= 0 && nx < GRID && ny < GRID) out.add(nx * GRID + ny);
-      }
+/** Pontos igualmente espaçados ao longo dos traços: um traço comprido pesa mais do que um curto. */
+function samples(strokes) {
+  const out = [];
+  for (const { pts: p } of strokes) {
+    if (p.length >= 2) out.push([p[0], p[1]]);
+    let carry = 0;
+    for (let i = 2; i + 1 < p.length; i += 2) {
+      const dx = p[i] - p[i - 2];
+      const dy = p[i + 1] - p[i - 1];
+      const len = Math.hypot(dx, dy);
+      for (let d = STEP - carry; d <= len; d += STEP) out.push([p[i - 2] + (dx * d) / len, p[i - 1] + (dy * d) / len]);
+      carry = (carry + len) % STEP;
     }
   }
   return out;
 }
 
-/** 0 a 1: quanto o desenho se parece com a figura (posição e forma, ignorando as cores). */
+/** Média de quão perto cada ponto de A está do ponto mais próximo de B (1 = em cima, 0 = longe). */
+function closeness(A, B) {
+  let sum = 0;
+  for (const [x, y] of A) {
+    let best = Infinity;
+    for (const [u, v] of B) {
+      const d = (x - u) ** 2 + (y - v) ** 2;
+      if (d < best) best = d;
+    }
+    sum += Math.exp(-best / (NEAR * NEAR));
+  }
+  return sum / A.length;
+}
+
+/**
+ * 0 a 1: quanto o desenho se parece com a figura (posição e forma, ignorando as cores).
+ * Conta o que falta e o que está a mais, e riscar muito mais do que a figura tem faz perder pontos.
+ */
 function similarity(target, drawing) {
-  const T = cellsOf(target);
-  const D = cellsOf(drawing);
-  if (!T.size || !D.size) return 0;
-  const dT = dilate(T);
-  const dD = dilate(D);
-  let inT = 0;
-  for (const c of D) if (dT.has(c)) inT++;
-  let inD = 0;
-  for (const c of T) if (dD.has(c)) inD++;
-  const precision = inT / D.size;
-  const recall = inD / T.size;
-  return precision + recall ? (2 * precision * recall) / (precision + recall) : 0;
+  const T = samples(target);
+  const D = samples(drawing);
+  if (!T.length || !D.length) return 0;
+  const excess = D.length / T.length;
+  if (excess > 6) return 0; // rabiscar a folha toda não vale nada
+  const precision = closeness(D, T);
+  const recall = closeness(T, D);
+  const f = (2 * precision * recall) / (precision + recall || 1);
+  const ink = excess > 1.6 ? 1.6 / excess : 1;
+  return util.clamp((f * ink - BASELINE) / (1 - BASELINE), 0, 1);
 }
 
 // ---------- Jogo ----------
@@ -137,7 +137,7 @@ function results(s, ctx) {
     ctx.lockDrawing(d);
     const score = similarity(s.figure, ctx.drawing(d).strokes);
     const pct = Math.round(score * 100);
-    const pts = Math.round(ctx.points('mestre') * score);
+    const pts = Math.round(s.each * score);
     s.scores[t.id] = { pct, pts };
     if (pts) ctx.award(t.id, pts, 'Mestre e construtor');
   }
@@ -158,12 +158,13 @@ module.exports = {
   name: 'Mestre e construtor',
   icon: '📐',
   category: 'Comunicação',
+  chemistry: true,
   description: 'O mestre vê a figura na TV e descreve-a. O construtor desenha-a sem nunca a ver.',
   rules: [
     'O construtor fica com o telemóvel e vira as costas à TV.',
     'O mestre olha para a figura na TV e explica-a só por palavras: formas, tamanhos e posições.',
     'O mestre pode ver o desenho no telemóvel e corrigir, mas não pode pegar nele nem apontar.',
-    'Quanto mais parecido (forma e posição), mais pontos. Na ronda seguinte trocam de papéis.',
+    'Quanto mais parecido (forma e posição), mais pontos. Rabiscos a mais tiram pontos. Na ronda seguinte trocam de papéis.',
   ],
   minTeams: 1,
   needsTv: true, // a figura só pode aparecer num ecrã que o construtor não vê
@@ -177,7 +178,7 @@ module.exports = {
   _makeFigure: makeFigure,
 
   start(ctx, opts) {
-    const s = { round: 0, rounds: opts.rounds, time: opts.time, stage: 'ready', figure: [], submitted: {}, scores: {} };
+    const s = { each: ctx.share(opts.rounds), round: 0, rounds: opts.rounds, time: opts.time, stage: 'ready', figure: [], submitted: {}, scores: {} };
     prepare(s, ctx);
     return s;
   },

@@ -92,6 +92,11 @@ body:not(.is-host) .lobby { grid-template-columns: 1fr 1.2fr; }
 .code-big { font-size: 4.5rem; letter-spacing: .14em; line-height: 1; color: var(--ink); }
 .lobby-teams { display: grid; grid-template-columns: 1fr 1fr; gap: .8rem; align-content: start; }
 .team-card { position: relative; background: var(--surface); border-radius: var(--r-md); padding: .9rem 1rem; box-shadow: inset .4rem 0 0 var(--team); }
+.team-card { display: flex; align-items: center; gap: .9rem; --face: 4.5rem; }
+.tc-text { min-width: 0; }
+.st-who { display: flex; align-items: center; gap: .7rem; min-width: 0; --face: 3rem; }
+.st-text { min-width: 0; }
+.pod { --face: 6.5rem; }
 .tc-name { display: flex; align-items: center; gap: .5rem; font-weight: 800; font-size: 1.25rem; }
 .tc-players { color: var(--ink-soft); margin-top: .15rem; }
 .tc-kick { position: absolute; top: .4rem; right: .4rem; background: none; border: 0; color: var(--ink-soft); font-size: 1rem; opacity: .5; }

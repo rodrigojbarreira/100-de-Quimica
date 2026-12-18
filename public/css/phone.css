@@ -22,6 +22,13 @@
 .ph-main h1.display { font-size: 2.4rem; line-height: 1; }
 .ph-main h2.display { font-size: 1.9rem; line-height: 1.05; }
 
+/* foto da equipa */
+.photo-picker { display: flex; align-items: center; gap: .9rem; }
+.photo-picker.busy { opacity: .5; pointer-events: none; }
+.photo-preview { width: 5.5rem; height: 5.5rem; flex: none; border-radius: 50%; overflow: hidden; display: grid; place-items: center; font-size: 2.2rem; background: var(--surface-2); border: 3px solid var(--accent-2); }
+.photo-preview img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.photo-btns { display: flex; flex-wrap: wrap; gap: .5rem; }
+
 .join-title { font-size: 2.6rem; margin: .5rem 0 0; }
 .two { gap: .7rem; }
 .two .field { min-width: 0; }

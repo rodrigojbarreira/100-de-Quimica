@@ -78,6 +78,8 @@ img { max-width: 100%; }
 }
 .dot { width: .7em; height: .7em; border-radius: 50%; background: var(--team, var(--accent-2)); flex: none; }
 .dot.off { opacity: .3; }
+/* foto da equipa */
+.face { width: var(--face, 2.2rem); height: var(--face, 2.2rem); border-radius: 50%; object-fit: cover; border: .15rem solid var(--team, var(--accent-2)); background: var(--surface-2); flex: none; }
 
 .error { color: var(--bad); font-weight: 700; min-height: 1.3em; }
 

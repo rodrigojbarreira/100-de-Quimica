@@ -11,7 +11,7 @@
   const game = {
     tv(v, ctx) {
       const timer = Q.timer(v.deadline, v.total, { size: '6.5rem', ticks: v.stage === 'draw' });
-      const head = h('div.q-head', h('div.q-meta', h('span.chip', v.blind ? '🙈 Desenho às cegas' : '🎨 Desenha e adivinha'), h('span.muted', `Ronda ${v.round + 1} de ${v.rounds}`)), timer);
+      const head = h('div.q-head', h('div.q-meta', h('span.chip', '🎨 Desenha e adivinha' + (v.blind ? ' às cegas 🙈' : '')), h('span.muted', `Ronda ${v.round + 1} de ${v.rounds}`)), timer);
       if (v.stage === 'ready') {
         Q.sfx('start');
         return {
@@ -133,5 +133,4 @@
   };
 
   Q.register('pictionary', game);
-  Q.register('cegas', game);
 })();

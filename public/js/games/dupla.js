@@ -1,10 +1,9 @@
-/* Quanto conheces a tua dupla? + Em sintonia */
+/* Quem é mais provável? + Em sintonia */
 (function () {
   'use strict';
   const Q = window.Q;
   const h = Q.h;
 
-  const STEP_LABEL = ['a responder', 'a adivinhar', 'pronta'];
   const SIN_LABEL = ['1.º a responder', '2.º a responder', 'pronta'];
 
   function progressChips(ctx, progress, labels) {
@@ -43,11 +42,13 @@
     );
   }
 
+  const pickLine = (p) => h('div.pair-line', h('span.muted', p.who + ' apontou'), h('b', p.pick || '—'));
+
   Q.register('dupla', {
     tv(v, ctx) {
       const timer = Q.timer(v.deadline, v.total, { size: '6.5rem', ticks: v.stage === 'answer' });
       const progressBox = h('div');
-      let body;
+      let body = progressBox;
       if (v.stage === 'reveal') {
         Q.sfx('reveal');
         body = h(
@@ -58,19 +59,16 @@
               'div.pair-card.rise',
               { class: r.ok ? 'ok' : 'no', style: { '--team': t.color, animationDelay: i * 0.25 + 's' } },
               h('div.pair-team', h('span.dot'), t.name),
-              h('div.pair-line', h('span.muted', r.subjectName + ' respondeu'), h('b', r.subject || '—')),
-              h('div.pair-line', h('span.muted', r.guesserName + ' achou'), h('b', r.guess || '—')),
-              h('div.pair-verdict.display', r.ok ? '+' + r.pts : 'Falhou')
+              r.picks.map(pickLine),
+              h('div.pair-verdict.display', r.ok ? 'De acordo! +' + r.pts : 'Discordam!')
             );
           })
         );
-      } else {
-        body = h('div.stack', h('div.chips-row', v.options.map((o) => h('span.chip.opt-chip', o))), progressBox);
       }
-      const el = h('div.quiz', h('div.q-head', h('div.q-meta', h('span.chip', '💞 Quanto conheces a tua dupla?'), h('span.muted', `Pergunta ${v.i + 1} de ${v.n}`)), timer), h('h1.q-text', v.text), body);
+      const el = h('div.quiz', h('div.q-head', h('div.q-meta', h('span.chip', '👉 Quem é mais provável?'), h('span.muted', `Pergunta ${v.i + 1} de ${v.n}`)), timer), h('h1.q-text', v.text), body);
       const update = (nv) => {
         timer._timer.set(nv.deadline);
-        if (nv.stage === 'answer') progressBox.replaceChildren(progressChips(ctx, nv.progress, STEP_LABEL));
+        if (nv.stage === 'answer') progressBox.replaceChildren(progressChips(ctx, nv.progress, SIN_LABEL));
       };
       update(v);
       return { el, update };
@@ -79,32 +77,28 @@
     phone(v, ctx) {
       const t = Q.timer(v.deadline, v.total, { kind: 'bar' });
       const top = h('div.ph-q-top', h('span.muted', `Pergunta ${v.i + 1} de ${v.n}`));
-      if (v.step === 'subject') {
-        return {
-          el: h('div.stack', top, t, gate('🙈', `Passa o telemóvel a ${v.subjectName}`, `${v.guesserName}, não espreites!`, `Sou ${v.subjectName}, mostrar a pergunta`, () =>
-            h('div.stack.rise', h('h2.ph-q-text', v.selfText), h('p.muted', 'Responde com sinceridade.'), optionButtons(v.options, (i) => ctx.act('subject', { i: v.i, value: i })))
-          )),
-        };
-      }
-      if (v.step === 'guess') {
-        return {
-          el: h('div.stack', top, t, gate('🤔', `Agora passa a ${v.guesserName}`, `${v.subjectName} já respondeu em segredo.`, `Sou ${v.guesserName}, vou adivinhar`, () =>
-            h('div.stack.rise', h('h2.ph-q-text', v.otherText), optionButtons(v.options, (i) => ctx.act('guess', { i: v.i, value: i })))
-          )),
-        };
-      }
-      if (v.step === 'done') return { el: h('div.stack', top, t, h('div.ph-center.pop', h('div.big-ico', '📺'), h('h2.display', 'Respostas guardadas!'), h('p.muted', Q.tvText('O resultado aparece na TV.', 'O resultado aparece daqui a pouco.')))) };
+      const ask = (who) =>
+        h(
+          'div.stack.rise',
+          h('h2.ph-q-text', v.text),
+          h('p.muted', 'Aponta com sinceridade.'),
+          optionButtons(v.players, (i) => ctx.act('pick', { i: v.i, who, value: i }))
+        );
+      const a = v.players[v.first];
+      const b = v.players[v.second];
+      if (v.step === 'first') return { el: h('div.stack', top, t, gate('🙈', `${a} escolhe primeiro`, `${b}, não espreites!`, `Sou ${a}, mostrar a pergunta`, () => ask(v.first))) };
+      if (v.step === 'second') return { el: h('div.stack', top, t, gate('🤫', `Agora passa a ${b}`, `Sem saber quem ${a} apontou!`, `Sou ${b}, mostrar a pergunta`, () => ask(v.second))) };
+      if (v.step === 'done') return { el: h('div.stack', top, t, h('div.ph-center.pop', h('div.big-ico', '📺'), h('h2.display', 'Escolhas guardadas!'), h('p.muted', Q.tvText('Será que apontaram a mesma pessoa? Vejam na TV.', 'Será que apontaram a mesma pessoa? Já vão saber.')))) };
       Q.sfx(v.ok ? 'correct' : 'wrong');
       Q.buzz(v.ok ? [50, 50, 50] : 200);
       return {
         el: h(
           'div.ph-center.rise',
-          h('p.ph-q-recall', v.otherText),
-          h('div.big-ico', v.ok ? '💞' : '🙃'),
-          h('h1.display', v.ok ? 'Em cheio!' : 'Quase…'),
+          h('p.ph-q-recall', v.text),
+          h('div.big-ico', v.ok ? '🤝' : '🙃'),
+          h('h1.display', v.ok ? 'De acordo!' : 'Discordam!'),
           v.ok ? h('div.display.big-num.ok-txt', '+' + v.pts) : null,
-          h('p', v.subjectName + ': ', h('b', v.subject || '—')),
-          h('p', v.guesserName + ': ', h('b', v.guess || '—'))
+          v.picks.map((p) => h('p', p.who + ' apontou ', h('b', p.pick || '—')))
         ),
       };
     },
@@ -128,7 +122,7 @@
               h('div.pair-team', h('span.dot'), t.name),
               h('div.pair-line', h('span.muted', r.names[0]), h('b', r.a || '—')),
               h('div.pair-line', h('span.muted', r.names[1]), h('b', r.b || '—')),
-              h('div.pair-verdict.display', verdict[r.level] + (r.pts ? ' +' + r.pts : ''))
+              h('div.pair-verdict.display', (r.repeated ? 'Já tinham dito!' : verdict[r.level]) + (r.pts ? ' +' + r.pts : ''))
             );
           })
         );
@@ -166,7 +160,8 @@
           'div.ph-center.rise',
           h('p.ph-q-recall', v.text),
           h('div.big-ico', v.level === 2 ? '🎯' : v.level === 1 ? '👌' : '🤷'),
-          h('h1.display', ['Pensaram diferente', 'Quase iguais!', 'Em sintonia!'][v.level]),
+          h('h1.display', v.repeated ? 'Essa já tinham dito!' : ['Pensaram diferente', 'Quase iguais!', 'Em sintonia!'][v.level]),
+          v.repeated ? h('p.muted', 'A mesma resposta só conta uma vez por jogo.') : null,
           v.pts ? h('div.display.big-num.ok-txt', '+' + v.pts) : null,
           h('p', v.players[0] + ': ', h('b', v.a || '—')),
           h('p', v.players[1] + ': ', h('b', v.b || '—'))

@@ -70,12 +70,32 @@
           update,
         };
       }
+      if (v.stage === 'judge') {
+        Q.sfx('reveal');
+        const status = h('div');
+        const update = (nv) => {
+          timer._timer.set(nv.deadline);
+          status.replaceChildren(h('div.answered', ctx.teams.map((t) => h('span.chip.ans-chip', { class: nv.judged.includes(t.id) ? 'done' : '', style: { '--team': t.color } }, h('span.dot'), t.name, nv.judged.includes(t.id) ? ' ✓' : ''))));
+        };
+        update(v);
+        return {
+          el: h(
+            'div.quiz',
+            head(v, timer),
+            h('h1.q-text', 'Estas palavras contam?'),
+            h('p.muted.center', 'O jogo não as conhece. Votem no telemóvel nas respostas das outras equipas.'),
+            h('div.q-results', v.doubts.map((d) => h('div.q-res', { style: { '--team': ctx.team(d.teamId).color } }, h('span.dot'), h('div.grow', h('div.q-res-name', d.text), h('div.q-res-ans', d.label))))),
+            status
+          ),
+          update,
+        };
+      }
       // resultados
       Q.sfx('reveal');
       let table = buildTable(v, ctx);
       let last = JSON.stringify(v.results);
       return {
-        el: h('div.quiz', head(v, timer), table, h('p.muted.center', '⭐ Resposta que mais ninguém deu ganha bónus. O anfitrião pode corrigir em "Corrigir".')),
+        el: h('div.quiz', head(v, timer), table, h('p.muted.center', '⭐ Resposta que mais ninguém deu: pontuação máxima. Repetida: metade.')),
         update: (nv) => {
           timer._timer.set(nv.deadline);
           // correções do anfitrião: refazer a tabela
@@ -164,6 +184,20 @@
             }
           },
         };
+      }
+      if (v.stage === 'judge') {
+        const box = h('div.stack');
+        const update = (nv) => {
+          t._timer.set(nv.deadline, nv.total);
+          const left = nv.jury.filter((x) => x.vote == null).length;
+          box.replaceChildren(
+            nv.jury.length ? Q.juryList(nv.jury, (key, yes) => ctx.act('judge', { round: nv.round, key, yes })) : null,
+            h('p.muted.center', !nv.jury.length ? 'As outras equipas estão a decidir se as vossas palavras contam.' : left ? 'Sem maioria de 👍, a palavra não conta.' : 'Obrigado! À espera das outras equipas.')
+          );
+        };
+        update(v);
+        Q.buzz([60, 40, 60]);
+        return { el: h('div.stack', top, t, h('h2.ph-q-text', v.jury.length ? 'Estas palavras das outras equipas contam?' : 'A decidir…'), h('div.cat-phone-letter', h('span.muted', 'Letra'), h('span.display', v.letter)), box), update };
       }
       // resultados
       Q.sfx(v.pts ? 'correct' : 'wrong');

@@ -30,7 +30,7 @@
               { style: { '--team': t.color } },
               h('div.pair-team', h('span.dot'), t.name),
               h('div.muted', '🗣️ ', tm.speaker, ' descreve, ', tm.guesser, ' adivinha'),
-              h('div.display.mime-count', tm.count),
+              h('div.display.mime-count', tm.count, h('small.muted', '/' + tm.goal)),
               tm.slips ? h('div.bad-txt', '🚫 ' + Q.plural(tm.slips, 'palavra proibida', 'palavras proibidas')) : null,
               nv.stage === 'results' ? wordChips(tm.got, tm.passed, tm.banned) : null
             );
@@ -61,9 +61,9 @@
           ),
         };
       }
+      if (v.full) return { el: h('div.stack', t, h('div.ph-center.pop', h('div.big-ico', '🏁'), h('h1.display', 'Máximo!'), h('p', `${v.count} palavras certas: já ganharam todos os pontos deste turno.`))) };
       const lock = (e) => e.currentTarget.parentNode.querySelectorAll('button').forEach((b) => (b.disabled = true));
-      return {
-        el: h(
+      const el = h(
           'div.stack.mime-play',
           t,
           h('div.mime-word-card.tabu-card', h('div.display.mime-word', v.word), h('div.tabu-banned', h('span.muted', 'Proibido dizer:'), v.banned.map((b) => h('div.tabu-ban', b)))),
@@ -74,9 +74,9 @@
               h('button.btn.warn.grow', { onclick: (e) => { lock(e); Q.sfx('wrong'); Q.buzz(200); ctx.act('banned', { turn: v.turn, idx: v.idx }); } }, v.penalty ? `🚫 Disse uma proibida (−${v.penalty})` : '🚫 Disse uma proibida')
             )
           ),
-          h('p.center.muted', `Já acertaram ${v.count}`)
-        ),
-      };
+          h('p.center.muted', `Já acertaram ${v.count} de ${v.goal}`)
+        );
+      return { el: v.idx ? Q.armLater(el) : el };
     },
   });
 })();

@@ -170,7 +170,7 @@
           ),
         };
       }
-      return { el: h('div.ph-center.rise', h('div.big-ico', v.votesReceived ? '🏅' : '🎨'), h('h1.display', Q.plural(v.votesReceived || 0, 'voto', 'votos')), v.votesReceived ? h('div.display.big-num.ok-txt', '+' + v.votesReceived * v.pointsEach) : h('p.muted', 'Para a próxima há mais!')) };
+      return { el: h('div.ph-center.rise', h('div.big-ico', v.votesReceived ? '🏅' : '🎨'), h('h1.display', Q.plural(v.votesReceived || 0, 'voto', 'votos')), v.pts ? h('div.display.big-num.ok-txt', '+' + v.pts) : h('p.muted', 'Para a próxima há mais!')) };
     },
   });
 })();

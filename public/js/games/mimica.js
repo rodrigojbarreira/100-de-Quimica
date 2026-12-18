@@ -28,7 +28,7 @@
               { style: { '--team': t.color } },
               h('div.pair-team', h('span.dot'), t.name),
               h('div.muted', '🎭 ', tm.actor, ' faz mímica, ', tm.guesser, ' adivinha'),
-              h('div.display.mime-count', tm.count),
+              h('div.display.mime-count', tm.count, h('small.muted', '/' + tm.goal)),
               nv.stage === 'results'
                 ? h('div.mime-words', tm.got.map((w) => h('span.chip.ok-chip', w)), tm.passed.map((w) => h('span.chip.pass-chip', w)))
                 : null
@@ -63,8 +63,8 @@
           ),
         };
       }
-      return {
-        el: h(
+      if (v.full) return { el: h('div.stack', t, h('div.ph-center.pop', h('div.big-ico', '🏁'), h('h1.display', 'Máximo!'), h('p', `${v.count} palavras certas: já ganharam todos os pontos deste turno.`))) };
+      const el = h(
           'div.stack.mime-play',
           t,
           h('div.mime-word-card', h('span.chip', v.cat), h('div.display.mime-word', v.word)),
@@ -81,9 +81,9 @@
             `✓ Acertou! (+${v.pointsEach})`
           ),
           h('button.btn.ghost.block', { disabled: v.passesLeft <= 0, onclick: (e) => { e.currentTarget.disabled = true; ctx.act('pass', { turn: v.turn, idx: v.idx }); } }, `Passar (${v.passesLeft} ${v.passesLeft === 1 ? 'restante' : 'restantes'})`),
-          h('p.center.muted', `Já acertaram ${v.count}`)
-        ),
-      };
+          h('p.center.muted', `Já acertaram ${v.count} de ${v.goal}`)
+        );
+      return { el: v.idx ? Q.armLater(el) : el };
     },
   });
 })();

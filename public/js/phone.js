@@ -49,6 +49,83 @@
     joinForm(urlCode ? urlCode.toUpperCase() : '');
   }
 
+  // ---------- Foto da equipa ----------
+  const PHOTO_SIZE = 480;
+
+  /** Corta a foto em quadrado e reduz-na, para ser rápida de enviar. Devolve um data URL JPEG. */
+  function shrinkPhoto(file) {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        const side = Math.min(img.naturalWidth, img.naturalHeight);
+        const size = Math.min(PHOTO_SIZE, side);
+        const c = h('canvas', { width: size, height: size });
+        const g = c.getContext('2d');
+        g.fillStyle = '#fff'; // imagens com transparência
+        g.fillRect(0, 0, size, size);
+        g.drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, size, size);
+        URL.revokeObjectURL(url);
+        resolve(c.toDataURL('image/jpeg', 0.82));
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        reject(new Error('Não foi possível abrir essa foto. Experimentem outra.'));
+      };
+      img.src = url;
+    });
+  }
+
+  const sendPhoto = (code, token, photo) => Q.api(`/api/rooms/${code}/photo`, { token, photo });
+
+  /** Tirar uma foto, escolher da galeria ou remover. "onChange" recebe o data URL (ou null) e pode ser assíncrono. */
+  function photoPicker(current, onChange) {
+    let shown = current;
+    const preview = h('div.photo-preview');
+    const change = async (getPhoto) => {
+      el.classList.add('busy');
+      try {
+        const photo = await getPhoto();
+        await onChange(photo);
+        show(photo);
+      } catch (e) {
+        Q.toast(e.message);
+      }
+      el.classList.remove('busy');
+    };
+    const input = (label, capture) =>
+      h('input', {
+        type: 'file', accept: 'image/*', capture: capture || null, hidden: true, 'aria-label': label,
+        onchange: (e) => {
+          const file = e.target.files[0];
+          e.target.value = ''; // permite escolher a mesma foto outra vez
+          if (file) change(() => shrinkPhoto(file));
+        },
+      });
+    const camera = input('Tirar foto', 'user');
+    const gallery = input('Escolher da galeria');
+    const remove = h('button.btn.ghost.small', { type: 'button', onclick: () => change(async () => null) }, 'Remover');
+    const el = h(
+      'div.photo-picker',
+      preview,
+      h(
+        'div.photo-btns',
+        h('button.btn.small', { type: 'button', onclick: () => camera.click() }, '📷 Tirar foto'),
+        h('button.btn.small', { type: 'button', onclick: () => gallery.click() }, '🖼️ Galeria'),
+        remove
+      ),
+      camera,
+      gallery
+    );
+    function show(src) {
+      shown = src;
+      preview.replaceChildren(src ? h('img', { src, alt: 'Foto da equipa' }) : h('span', '👥'));
+      remove.hidden = !src;
+    }
+    show(shown);
+    return { el, set: (src) => src !== shown && show(src) };
+  }
+
   /** Formulário de entrada. Com "create", cria primeiro uma sala só com telemóveis e este fica o anfitrião. */
   function joinForm(code, create) {
     head.replaceChildren(h('div.ph-logo.display', h('span.l100', '100%'), ' de Química'));
@@ -57,6 +134,8 @@
     const nameIn = h('input.input', { id: 'tname', maxlength: 24, placeholder: 'Ex.: As Renas Loucas', autocomplete: 'off' });
     const p1 = h('input.input', { id: 'p1', maxlength: 16, placeholder: 'Nome', autocomplete: 'off' });
     const p2 = h('input.input', { id: 'p2', maxlength: 16, placeholder: 'Nome', autocomplete: 'off' });
+    let photo = null;
+    const picker = photoPicker(null, (p) => { photo = p; });
     const go = h('button.btn.primary.big.block', { type: 'submit' }, create ? 'Criar sala e entrar' : 'Entrar no jogo');
     const form = h(
       'form.join.stack.rise',
@@ -70,12 +149,14 @@
           go.disabled = true;
           try {
             if (create) {
-              const room = await Q.api('/api/rooms', { noTv: true });
+              const room = await Q.api('/api/rooms', { noTv: true, seen: Q.loadSeen() });
               c = room.code;
               localStorage.setItem('q-host', JSON.stringify({ code: room.code, hostToken: room.hostToken }));
             }
             const r = await Q.api(`/api/rooms/${c}/join`, { name: nameIn.value, players: [p1.value, p2.value] });
             localStorage.setItem('q-team', JSON.stringify({ code: c, token: r.token }));
+            // sem foto joga-se na mesma: se falhar, podem tentar outra vez na sala de espera
+            if (photo) await sendPhoto(c, r.token, photo).catch(() => Q.toast('A foto não foi enviada. Tentem outra vez.'));
             history.replaceState(null, '', '/j/' + c);
             Q.unlockAudio();
             start(c, r.token);
@@ -91,6 +172,7 @@
         : h('div.field', h('label', { for: 'code' }, 'Código da sala'), codeIn),
       h('div.field', h('label', { for: 'tname' }, 'Nome da equipa'), nameIn),
       h('div.row.two', h('div.field.grow', h('label', { for: 'p1' }, 'Jogador 1'), p1), h('div.field.grow', h('label', { for: 'p2' }, 'Jogador 2'), p2)),
+      h('div.field', h('label', 'Foto da equipa (opcional)'), picker.el),
       err,
       go,
       h('p.muted.small-print', 'Uma equipa são duas pessoas a partilhar este telemóvel.')
@@ -143,12 +225,16 @@
     const score = h('span.ph-score.display', me.score);
     if (lastScore != null && me.score > lastScore) {
       score.classList.add('pop');
-      head.append(h('span.ph-delta', '+' + (me.score - lastScore)));
+      const delta = h('span.ph-delta', '+' + (me.score - lastScore));
+      head.append(delta);
+      setTimeout(() => delta.remove(), 1700);
     }
     lastScore = me.score;
     head.style.setProperty('--team', me.color);
-    head.replaceChildren(
-      h('div.ph-team', h('span.dot'), h('div', h('div.ph-name', me.name), h('div.ph-players.muted', me.players.join(' & ')))),
+    // o "+pontos" fica a acabar a animação enquanto o resto é refeito
+    for (const c of [...head.children]) if (!c.classList.contains('ph-delta')) c.remove();
+    head.prepend(
+      h('div.ph-team', Q.face(me) || h('span.dot'), h('div',h('div.ph-name', me.name), h('div.ph-players.muted', me.players.join(' & ')))),
       v.phase === 'lobby' ? h('span.chip', 'Sala ' + v.code) : h('div.ph-right', h('span.ph-rank.muted', Q.ordinal(me.rank)), score),
       h('button.ph-menu', { 'aria-label': 'Menu', onclick: menu }, '⋯')
     );
@@ -181,7 +267,10 @@
     if (v.phase === 'lobby') return slot.render('lobby', () => Lobby(v), { me: v.me, n: v.teamCount, noTv: v.noTv });
     if (v.phase === 'game' && v.game) {
       if (v.game.intro) return slot.render('intro-' + v.planIndex, () => Intro(v), v.game.deadline);
-      if (!v.game.playing) return slot.render('watch', () => ({ el: h('div.ph-center', h('div.big-ico', '📺'), h('h2.display', Q.tvText('Olhem para a TV!', 'Vejam no 📺 Ecrã!')), h('p.muted', 'Este desafio é só para as equipas empatadas.')) }), 1);
+      if (!v.game.playing) {
+        const why = v.game.tiebreak ? 'Este desafio é só para as equipas empatadas.' : 'Este jogo já tinha começado. Entram no próximo!';
+        return slot.render('watch', () => ({ el: h('div.ph-center', h('div.big-ico', '📺'), h('h2.display', Q.tvText('Olhem para a TV!', 'Vejam no 📺 Ecrã!')), h('p.muted', why)) }), why);
+      }
       const r = Q.games[v.game.id];
       if (r && r.phone && v.game.view) return slot.render('g-' + v.game.id + '-' + v.game.view.key, (gv) => r.phone(gv, ctx), v.game.view);
       return;
@@ -192,6 +281,8 @@
 
   function Lobby(v) {
     const box = h('div.stack.rise');
+    // criado uma só vez: a sala atualiza-se enquanto a câmara ou a galeria estão abertas
+    const picker = photoPicker(v.me.photo, (p) => sendPhoto(Q.session.code, Q.session.token, p));
     const fill = (nv) => {
       const me = (nv.me || nv);
       const installBtn = installButton();
@@ -199,6 +290,7 @@
         h('div.ph-center', h('div.big-ico', '🎄'), h('h1.display', 'Estão dentro!'), h('p.muted', Q.tvText('Olhem para a TV. O jogo começa quando o anfitrião carregar em Começar.', 'O jogo começa quando o anfitrião carregar em Começar.'))),
         h(
           'div.card.stack',
+          h('div.field', h('label', 'Foto da equipa'), picker.el),
           h('div.field', h('label', 'Nome da equipa'), h('input.input', { value: me.name, maxlength: 24, onchange: (e) => Q.action('rename', { name: e.target.value }) })),
           h(
             'div.row.two',
@@ -219,6 +311,7 @@
     return {
       el: box,
       update: (nv) => {
+        picker.set(nv.me.photo);
         if (box.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return;
         fill(nv);
       },
@@ -247,7 +340,7 @@
     Q.buzz([40, 60, 40]);
     const t = Q.timer(g.deadline, 15, { kind: 'bar' });
     return {
-      el: h('div.stack.rise', v.notice ? h('p.muted.center', 'ℹ️ ', v.notice) : null, h('div.ph-center', h('div.big-ico', g.icon), h('h1.display', g.name), h('p.muted', g.description)), h('ul.ph-rules', g.rules.map((r) => h('li', r))), t, h('p.muted.center', 'Vai começar daqui a pouco…')),
+      el: h('div.stack.rise', v.notice ? h('p.muted.center', 'ℹ️ ', v.notice) : null, h('div.ph-center', h('div.big-ico', g.icon), h('h1.display', g.name), h('p.muted', g.description), g.points ? h('span.chip', `Vale até ${g.points} pontos`) : null), h('ul.ph-rules', g.rules.map((r) => h('li', r))), t, h('p.muted.center', 'Vai começar daqui a pouco…')),
       update: () => t._timer.set(view.game.deadline),
     };
   }
@@ -280,7 +373,8 @@
         'div.ph-center.rise',
         h('div.big-ico', won ? '🏆' : '🎁'),
         h('h1.display', won ? 'Ganharam!' : `Ficaram em ${Q.ordinal(f.me.rank)} lugar`),
-        h('p', won ? 'São a dupla com mais química da noite.' : `A vencedora foi ${f.winner.name}.`),
+        h('p', won ? 'São os vencedores da noite!' : `A vencedora foi ${f.winner.name}.`),
+        f.me.chemistry == null ? null : h('div.card.chem-card', h('p.muted', f.me.players.join(' & ')), h('div.display.chem-big', f.me.chemistry + '%'), h('b', 'de química'), h('p.muted', Q.chemistryText(f.me.chemistry))),
         h('div.card.ph-pts', h('span.display.big-num', f.me.score), ' pontos'),
         h('p.muted', 'Obrigado por jogarem! Se o anfitrião começar outro jogo, continuam nesta sala.')
       ),

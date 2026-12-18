@@ -129,7 +129,7 @@
   function renderDock() {
     if (!dock || !v) return;
     const inGame = v.phase === 'game' || v.phase === 'standings';
-    const canCorrect = v.phase === 'game' && v.game && v.game.view && v.game.view.stage === 'reveal' && (v.game.id === 'quiz' || v.game.id === 'sintonia' || !!v.game.view.corrections);
+    const canCorrect = v.phase === 'game' && v.game && v.game.view && (!!v.game.view.corrections || (v.game.view.stage === 'reveal' && (v.game.id === 'quiz' || v.game.id === 'sintonia')));
     const items = [];
     if (inGame) {
       items.push(btn('Avançar', '⏭', next, 'main'));
@@ -194,7 +194,15 @@
     const send = (patch) => Q.host('settings', patch);
     const catalog = nv.catalog || [];
     const byId = Object.fromEntries(catalog.map((c) => [c.id, c]));
-    const skipped = (def) => (s.noTv && def.needsTv ? h('small.muted', ' · precisa de TV, vai ser saltado') : null);
+    const n = nv.teams.length;
+    const skipped = (def) =>
+      s.noTv && def.needsTv
+        ? h('small.muted', ' · precisa de TV, vai ser saltado')
+        : def.minTeams > Math.max(1, n)
+          ? h('small.muted', ` · só com ${def.minTeams} ou mais equipas`)
+          : null;
+
+    const maxPts = (def) => h('small.muted', ` · até ${Math.round(s.gamePoints * (def.chemistry ? 1.5 : 1))} pontos`);
 
     const modeBtns = h(
       'div.seg',
@@ -218,7 +226,7 @@
         return h(
           'div.plan-row.editable',
           h('span.plan-ico', def.icon),
-          h('div.grow', h('div.plan-name', def.name, skipped(def)), h(
+          h('div.grow', h('div.plan-name', def.name, maxPts(def), skipped(def)), h(
             'div.plan-opts',
             def.options.map((o) =>
               h(
@@ -253,25 +261,18 @@
         h('div.row.add-row', sel, h('button.btn.gold', { onclick: () => { const def = byId[sel.value]; const opts = {}; def.options.forEach((o) => (opts[o.key] = o.default)); custom.push({ id: def.id, opts }); push(); } }, 'Adicionar jogo'))
       );
     } else {
-      planBox = h('div.plan', plan.map((p) => (byId[p.id] ? h('div.plan-row', h('span.plan-ico', byId[p.id].icon), h('span.plan-name', byId[p.id].name, skipped(byId[p.id]))) : null)));
+      planBox = h('div.plan', plan.map((p) => (byId[p.id] ? h('div.plan-row', h('span.plan-ico', byId[p.id].icon), h('span.plan-name', byId[p.id].name, maxPts(byId[p.id]), skipped(byId[p.id]))) : null)));
     }
 
     const themeBtns = h('div.seg.small', THEMES.map((t) => h('button.seg-btn', { class: s.theme === t.id ? 'on' : '', 'aria-pressed': String(s.theme === t.id), onclick: () => send({ theme: t.id }) }, h('b', t.name))));
 
     const points = h(
-      'details.points',
-      h('summary', 'Pontuação de cada desafio'),
-      h(
-        'div.points-grid',
-        Object.entries(nv.pointLabels).map(([k, label]) =>
-          h('label.opt', label, h('input.input.opt-input', { type: 'number', min: 0, max: 500, value: s.points[k], onchange: (e) => send({ points: { [k]: Number(e.target.value) } }) }))
-        )
-      )
+      'label.opt.game-points',
+      'Pontos máximos de cada jogo (os de dupla valem 1,5 vezes mais)',
+      h('input.input.opt-input', { type: 'number', min: 20, max: 1000, step: 10, value: s.gamePoints, onchange: (e) => send({ gamePoints: Number(e.target.value) }) })
     );
 
-    const n = nv.teams.length;
-    const needTwo = plan.map((p) => byId[p.id]).filter((d, i, a) => d && d.minTeams >= 2 && a.indexOf(d) === i);
-    const warnGartic = needTwo.length && n < 2;
+    const needMore = plan.map((p) => byId[p.id]).filter((d, i, a) => d && d.minTeams > Math.max(1, n) && a.indexOf(d) === i);
     return h(
       'div.settings',
       h('h2.section-title', 'Preparar o jogo'),
@@ -281,7 +282,7 @@
       planBox,
       h('div.row.theme-row', h('span', 'Tema'), themeBtns),
       points,
-      warnGartic ? h('p.muted', `${needTwo.map((d) => d.name).join(' e ')} ${needTwo.length > 1 ? 'precisam' : 'precisa'} de pelo menos 2 equipas; com menos ${needTwo.length > 1 ? 'são saltados' : 'é saltado'}.`) : null,
+      needMore.length && n ? h('p.muted', `${needMore.map((d) => d.name).join(' e ')}: só com ${Math.max(...needMore.map((d) => d.minTeams))} ou mais equipas, porque há votação. ${needMore.length > 1 ? 'Vão ser saltados' : 'Vai ser saltado'}.`) : null,
       h('button.btn.primary.big.block.start-btn', { disabled: !n || !plan.length, onclick: () => { Q.unlockAudio(); Q.sfx('start'); Q.host('start'); } }, n ? `Começar o jogo com ${Q.plural(n, 'equipa', 'equipas')}` : 'À espera de equipas para começar')
     );
   }

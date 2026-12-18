@@ -61,6 +61,41 @@
   Q.noTv = false;
   Q.tvText = (withTv, withoutTv) => (Q.noTv ? withoutTv : withTv);
 
+  /** Foto da equipa em círculo, ou null se a equipa não tiver foto. */
+  Q.face = (t) => (t && t.photo ? h('img.face', { src: t.photo, alt: '', style: { '--team': t.color } }) : null);
+
+  /** Respostas das outras equipas para este telemóvel votar: contam ou não? */
+  Q.juryList = (items, onVote) =>
+    h(
+      'div.jury',
+      items.map((it) =>
+        h(
+          'div.jury-row',
+          h('div.grow', h('small.muted', it.label), h('b.jury-text', it.text)),
+          [[true, '👍', 'Conta'], [false, '👎', 'Não conta']].map(([yes, icon, label]) =>
+            h('button.jury-btn', { class: it.vote === yes ? 'on' : '', 'aria-label': label + ': ' + it.text, 'aria-pressed': String(it.vote === yes), onclick: () => { Q.buzz && Q.buzz(20); onVote(it.key, yes); } }, icon)
+          )
+        )
+      )
+    );
+
+  /** Perguntas que já saíram a este anfitrião: guardadas no browser para não se repetirem noutra noite. */
+  Q.loadSeen = () => {
+    try {
+      return JSON.parse(localStorage.getItem('q-seen') || 'null') || undefined;
+    } catch (_) {
+      return undefined;
+    }
+  };
+  Q.saveSeen = (seen) => {
+    try {
+      localStorage.setItem('q-seen', JSON.stringify(seen));
+    } catch (_) {}
+  };
+
+  Q.chemistryText = (pct) =>
+    pct >= 90 ? 'Leem os pensamentos um do outro!' : pct >= 75 ? 'Uma dupla explosiva!' : pct >= 55 ? 'Há aqui muita química!' : pct >= 35 ? 'A reação está a começar…' : pct >= 15 ? 'Ainda a aquecer o tubo de ensaio.' : 'Os opostos também se atraem!';
+
   Q.ordinal = (n) => n + '.º';
   Q.plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
@@ -103,9 +138,8 @@
       if (el.isConnected) t.seen = true;
       else if (t.seen) return timers.delete(t);
       let ms;
-      if (Q.paused) ms = t.deadline ? Q.pausedRemaining : 0;
+      if (Q.paused) ms = Q.pausedRemaining;
       else ms = t.deadline ? Math.max(0, t.deadline - Q.now()) : 0;
-      if (!t.deadline && !Q.paused) ms = 0;
       const secs = Math.ceil(ms / 1000);
       const frac = Math.max(0, Math.min(1, ms / (t.total * 1000)));
       if (kind === 'ring') {
@@ -129,18 +163,25 @@
   setInterval(() => timers.forEach((t) => t.update()), 200);
 
   // ---------- Montagem com chave ----------
-  /** Recria o conteúdo só quando a chave muda; caso contrário chama update(). */
+  /**
+   * Recria o conteúdo só quando a chave muda; caso contrário chama update().
+   * Nos ecrãs sem update(), uma mudança só no tempo (por exemplo, a pausa) acerta os relógios
+   * sem recriar nada, para não se perder o que estava a ser escrito.
+   */
   Q.Slot = class {
     constructor(el) {
       this.el = el;
       this.key = null;
       this.inst = null;
       this.json = null;
+      this.body = null;
     }
     render(key, create, view) {
       const json = JSON.stringify(view);
-      if (key !== this.key || (!this.inst.update && json !== this.json)) {
+      const body = JSON.stringify(view, (k, x) => (k === 'deadline' ? undefined : x));
+      if (key !== this.key || (!this.inst.update && body !== this.body)) {
         this.key = key;
+        this.body = body;
         this.json = json;
         this.el.replaceChildren();
         try {
@@ -150,9 +191,10 @@
           this.inst = { el: h('div.card', 'Ocorreu um erro a mostrar este ecrã.') };
         }
         if (this.inst.el) this.el.append(this.inst.el);
-      } else if (this.inst.update && json !== this.json) {
+      } else if (json !== this.json) {
         this.json = json;
-        this.inst.update(view);
+        if (this.inst.update) this.inst.update(view);
+        else this.el.querySelectorAll('.ring, .tbar').forEach((el) => el._timer && el._timer.set(view.deadline));
       }
     }
     clear() {
@@ -160,6 +202,30 @@
       this.el.replaceChildren();
     }
   };
+
+  /** Botões novos no mesmo sítio dos anteriores: só aceitam toques passado um instante (evita toques duplos). */
+  Q.armLater = (el, ms = 600) => {
+    const btns = [...el.querySelectorAll('button')].filter((b) => !b.disabled);
+    btns.forEach((b) => (b.disabled = true));
+    setTimeout(() => btns.forEach((b) => (b.disabled = false)), ms);
+    return el;
+  };
+
+  // ---------- Ecrã sempre ligado ----------
+  // Durante o jogo o telemóvel não deve adormecer. Os browsers só o permitem em HTTPS.
+  let wakeLock = null;
+  let wakePending = false;
+  async function keepAwake() {
+    if (!navigator.wakeLock || wakeLock || wakePending || !Q.session.code || document.visibilityState !== 'visible') return;
+    wakePending = true;
+    try {
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release', () => (wakeLock = null));
+    } catch (_) {}
+    wakePending = false;
+  }
+  document.addEventListener('visibilitychange', keepAwake);
+  document.addEventListener('pointerdown', keepAwake);
 
   // ---------- Rede ----------
   Q.api = async function (path, body, method) {
@@ -263,6 +329,7 @@
     });
     window.addEventListener('online', () => !closed && open());
     open();
+    keepAwake();
     return { close: () => ((closed = true), es && es.close()), reopen: open };
   };
 

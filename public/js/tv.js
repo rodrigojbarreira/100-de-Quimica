@@ -71,7 +71,7 @@
 
   async function createRoom() {
     try {
-      const r = await Q.api('/api/rooms', {});
+      const r = await Q.api('/api/rooms', { seen: Q.loadSeen() });
       localStorage.setItem('q-host', JSON.stringify({ code: r.code, hostToken: r.hostToken }));
       history.replaceState(null, '', '/tv/' + r.code);
       start(r.code, r.hostToken);
@@ -134,6 +134,7 @@
     document.body.classList.toggle('is-host', role === 'host');
     render();
     if (Q.Host) Q.Host.update(v, role, isRemote);
+    if (role === 'host' && v.seen) Q.saveSeen(v.seen);
     pausedOverlay(v.paused);
   }
 
@@ -189,6 +190,7 @@
         'div.board-team',
         { style: { '--team': t.color } },
         h('span.bt-rank', Q.ordinal(t.rank)),
+        Q.face(t),
         h('span.bt-name', t.name),
         h('span.bt-score.display', t.score),
         t.connected ? null : h('span.bt-off', { title: 'Telemóvel desligado' }, '⚠')
@@ -242,8 +244,12 @@
                 h(
                   'div.team-card',
                   { class: fresh.includes(t) ? 'pop' : '', style: { '--team': t.color } },
-                  h('div.tc-name', h('span.dot', { class: t.connected ? '' : 'off' }), t.name),
-                  h('div.tc-players', t.players[0], ' & ', t.players[1]),
+                  Q.face(t),
+                  h(
+                    'div.tc-text',
+                    h('div.tc-name', h('span.dot', { class: t.connected ? '' : 'off' }), t.name),
+                    h('div.tc-players', t.players[0], ' & ', t.players[1])
+                  ),
                   role === 'host'
                     ? h('button.tc-kick', { 'aria-label': 'Remover ' + t.name, title: 'Remover equipa', onclick: () => confirm(`Remover a equipa ${t.name}?`) && Q.host('kick', { teamId: t.id }) }, '✕')
                     : null
@@ -278,7 +284,7 @@
         h(
           'div.intro-card.pop',
           v.notice ? h('p.chip.notice', 'ℹ️ ', v.notice) : null,
-          h('div.intro-count', g.tiebreak ? 'Desempate!' : `Jogo ${v.planIndex + 1} de ${v.plan.length}`),
+          h('div.intro-count', g.tiebreak ? 'Desempate!' : `Jogo ${v.planIndex + 1} de ${v.plan.length} · vale até ${g.points} pontos`),
           h('div.intro-icon', g.icon),
           h('h1.display.intro-name', g.name),
           h('p.intro-desc', g.description),
@@ -308,7 +314,7 @@
         'div.st-row',
         { style: { '--team': t.color, animationDelay: i * 0.08 + 's' } },
         h('span.st-rank.display', t.rank),
-        h('div.st-who', h('div.st-name', t.name), h('div.st-players.muted', t.players.join(' & '))),
+        h('div.st-who', Q.face(t), h('div.st-text', h('div.st-name', t.name), h('div.st-players.muted', t.players.join(' & ')))),
         h('div.st-bar', bar),
         h('span.st-gain', t.gained ? '+' + t.gained : ''),
         h('span.st-move', { class: moved > 0 ? 'up' : moved < 0 ? 'down' : '' }, moved > 0 ? '▲' + moved : moved < 0 ? '▼' + -moved : ''),
@@ -350,18 +356,38 @@
         h(
           'div.pod',
           { class: 'p' + t.rank, style: { '--team': t.color } },
+          Q.face(t),
           h('div.pod-name', t.rank === 1 ? '👑 ' : '', t.name),
           h('div.pod-players.muted', t.players.join(' & ')),
           h('div.pod-block', h('span.display.pod-rank', t.rank), h('span.display.pod-score', t.score + ' pts'))
         )
       )
     );
-    const rest = list.slice(3).map((t) => h('div.fin-row', { style: { '--team': t.color } }, h('span.display', t.rank), h('span.dot'), h('span.grow', t.name), h('b', t.score)));
+    const rest = list.slice(3).map((t) => h('div.fin-row', { style: { '--team': t.color } }, h('span.display', t.rank), Q.face(t) || h('span.dot'), h('span.grow', t.name), h('b', t.score)));
+    const chem = list.filter((t) => t.chemistry != null).sort((a, b) => b.chemistry - a.chemistry);
+    const chemBox = chem.length
+      ? h(
+          'div.chem-box',
+          h('h2.section-title', 'Percentagem de química'),
+          chem.map((t) => {
+            const fill = h('i');
+            setTimeout(() => (fill.style.width = t.chemistry + '%'), 900);
+            return h(
+              'div.chem-row',
+              { style: { '--team': t.color } },
+              h('div.chem-who', h('b', t.players.join(' & ')), h('small.muted', t.name)),
+              h('div.chem-bar', fill),
+              h('span.display.chem-pct', t.chemistry + '%')
+            );
+          }),
+          h('p.muted', (chem[1] && chem[1].chemistry === chem[0].chemistry ? '' : chem[0].players.join(' & ') + ': ') + Q.chemistryText(chem[0].chemistry))
+        )
+      : null;
     return {
       el: h(
         'div.final',
-        h('div.fin-head', h('p.fin-kicker', 'E a dupla com mais química é…'), h('h1.display.fin-winner', list[0] ? list[0].name : '')),
-        h('div.fin-body', h('div.fin-left', podium, rest.length ? h('div.fin-rest', rest) : null), h('div.fin-right', h('h2.section-title', 'Como foi o jogo'), evolutionChart(f))),
+        h('div.fin-head', h('p.fin-kicker', 'E os vencedores são…'), h('h1.display.fin-winner', list[0] ? list[0].name : '')),
+        h('div.fin-body', h('div.fin-left', podium, rest.length ? h('div.fin-rest', rest) : null), h('div.fin-right', chemBox, h('h2.section-title', 'Como foi o jogo'), evolutionChart(f))),
         role === 'host' ? h('div.fin-actions', h('button.btn.gold', { onclick: () => Q.host('reset') }, 'Jogar outra vez com as mesmas equipas')) : null
       ),
     };
@@ -452,7 +478,9 @@
         answer: 'Equipas a responder',
         reveal: 'Revelação das respostas',
         ready: 'A preparar o turno',
-        play: 'Mímica em curso',
+        play: 'Jogo em curso',
+        judge: 'As equipas decidem',
+        verdict: 'Decisão',
         draw: 'A desenhar',
         results: 'Resultados',
         step: 'Etapa em curso',
